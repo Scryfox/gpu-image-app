@@ -38,7 +38,7 @@ https://github.com/Scryfox/gpu-image-app/settings/secrets/actions and tap
 each). The first run takes roughly 10 minutes, mostly downloading the model.
 
 **6. Connect the app.** When the run finishes, open it: the summary shows an address like
-`https://yourname--gpu-image-api.modal.run`. Paste it into the app under
+`https://yourname--gpu-image-api.us-east.modal.run` (the region part may differ). Paste it into the app under
 **Settings → Modal → Service address**, choose the model, and tap **Save**.
 
 ## What to expect

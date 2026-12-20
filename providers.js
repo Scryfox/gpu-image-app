@@ -551,7 +551,7 @@ const ModalProvider = {
     const url = (settings.modalUrl ?? '').trim().replace(/\/+$/, '');
     if (!url) throw new ProviderError('Add your Modal service address in Settings first (it ends in .modal.run).');
     if (!/^https:\/\/[a-z0-9.-]+\.modal\.run$/i.test(url)) {
-      throw new ProviderError('The Modal service address should look like https://yourname--gpu-image-api.modal.run');
+      throw new ProviderError('The Modal service address should look like https://yourname--gpu-image-api.us-east.modal.run');
     }
     return url;
   },

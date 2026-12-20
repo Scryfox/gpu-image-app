@@ -66,7 +66,8 @@ jobs:
 
       - name: Show the address to paste into the app
         run: |
-          url=$(grep -oE 'https://[A-Za-z0-9.-]+--gpu-image-api\.modal\.run' deploy.log | head -1)
+          # Modal may add a region to the address (e.g. "...--gpu-image-api.us-east.modal.run").
+          url=$(grep -oE 'https://[A-Za-z0-9-]+--gpu-image-api(\.[a-z0-9-]+)?\.modal\.run' deploy.log | head -1)
           echo "Service address: $url"
           {
             echo "## Done"

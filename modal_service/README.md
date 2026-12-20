@@ -46,7 +46,9 @@ each). The first run takes roughly 10 minutes, mostly downloading the model.
 - **The very first image** takes a few minutes: Modal builds the software image and saves a
   snapshot of the loaded model. After that, a GPU starts in roughly 10–30 seconds.
 - **Images in a row** are fast (about 10–15 seconds each) while the GPU is still on.
-- **Cost:** an L4 GPU is billed per second, including the 30 idle seconds after each image.
+- **Busy GPUs:** the service asks for an L4 first, then an A10G, then an L40S, so it isn't
+  stuck when one type is sold out. If all three are busy, the image waits in Modal's queue.
+- **Cost:** the GPU is billed per second, including the 30 idle seconds after each image.
   A single image costs roughly 1–2 cents of Modal credit; images in a row cost less each.
   Check modal.com → Usage for real numbers.
 - **Safety filter:** with it on, the app adds "nsfw, explicit, suggestive" to the negative
@@ -57,7 +59,7 @@ each). The first run takes roughly 10 minutes, mostly downloading the model.
 
 - **Add a model:** add it to `CHECKPOINTS` in `app.py` (name → Civitai version id), add the
   same id to the app's model list in `providers.js`, then run the workflow with that id.
-- **Faster or cheaper:** change `GPU` (for example `"A10G"` or `"L40S"`) and `IDLE_SECONDS` in
+- **Faster or cheaper:** change the `GPU` list (first choice first) and `IDLE_SECONDS` in
   `app.py`, then run the workflow again.
 - **Redeploy after any change:** run the workflow again. Models already downloaded are skipped.
 - **Stop it completely:** on modal.com open Apps → `gpu-image` → Stop. Nothing runs or bills

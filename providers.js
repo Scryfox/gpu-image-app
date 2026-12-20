@@ -589,13 +589,18 @@ const ModalProvider = {
     const headers = this.headers(settings);
     const url = `${ticket.base}/result/${encodeURIComponent(ticket.callId)}`;
 
+    // When every GPU type is busy, Modal queues the job until one frees up; after a
+    // minute, say so rather than promising a quick start.
+    const waitStartedAt = Date.now();
     const done = await pollUntil(async () => {
       const result = await requestJson(url, { headers, signal }, 'Modal');
       if (result?.status === 'done') return result;
       if (result?.stage === 'running' && result.steps) {
         onStatus('running', `The GPU is generating your image (step ${result.step} of ${result.steps})…`);
-      } else {
+      } else if (Date.now() - waitStartedAt < 60_000) {
         onStatus('queue', 'Starting a GPU on Modal (usually 10–30 seconds)…');
+      } else {
+        onStatus('queue', 'Still waiting for Modal to free up a GPU. The first image after a deploy also takes a few minutes to load the model. You can close the app; the image will be here when you come back.');
       }
       return null;
     }, signal, troubleReporter(onStatus, 'running'));

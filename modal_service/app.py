@@ -42,8 +42,12 @@ CHECKPOINTS = {
 }
 DEFAULT_MODEL = "lox-furry-land-v5"
 
-# GPU choice. An L4 is cheap per second and makes a 1024x1024, 28-step image in roughly 10-15 s.
-GPU = "L4"
+# GPU choice, in order of preference. Modal uses the first type with a free machine, so a
+# busy GPU type doesn't leave images stuck in a queue. All of these run SDXL comfortably:
+#   L4    cheapest per second; a 1024x1024, 28-step image in roughly 10-15 s
+#   A10G  a little more per second, a little faster
+#   L40S  about twice the L4's price per second, roughly twice as fast
+GPU = ["L4", "A10G", "L40S"]
 # How long a GPU stays on after the last image, in case another follows. Billed while idle,
 # so keep it short for occasional single images.
 IDLE_SECONDS = 30

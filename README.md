@@ -14,6 +14,14 @@ downloads it to your phone and shows it. It can be installed to your home screen
 4. **Displaying.** The image is shown full width. **Save to phone** opens the share sheet
    ("Save Image" on iPhone, save to Photos/Files on Android).
 
+**You can close the app mid-generation.** The image is made on the provider's servers, so
+it keeps going without you. As soon as the provider accepts a job, the app saves its
+tracking details on your phone. When you reopen the app, it checks on the job and then
+downloads and shows the image. Switching apps or losing signal briefly doesn't fail a job
+either: the app keeps retrying, and the image arrives when you're back. fal.ai keeps
+results for a long time; RunPod keeps them for about 30 minutes after a job finishes, so
+reopen within that window. Saved jobs older than a day are forgotten.
+
 No GPU is left running between images: you pay per image or per second of GPU time.
 
 ## Providers

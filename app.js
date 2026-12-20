@@ -149,11 +149,11 @@ const el = {
 let settings = loadSettings();
 let currentItem = null;      // the history item shown in the big preview
 let currentObjectUrl = null; // blob: URL for that preview, revoked when replaced
-let activeRun = null;        // { controller, timer, wakeLock } while generating
+let activeRun = null;        // { controller, timer, wakeLock, record } while a job is followed
 const thumbUrls = new Map(); // history item id -> blob: URL for its thumbnail
 
 /* ------------------------------------------------------------------ */
-/* Generate: request GPU -> generate -> download -> display            */
+/* Generate: request GPU -> generate -> download -> display           */
 /* ------------------------------------------------------------------ */
 
 /** Order of the progress steps shown on screen. */
@@ -174,7 +174,47 @@ function selectedSize() {
   return { width, height };
 }
 
+/* ------------------------------------------------------------------ */
+/* The job in progress, saved on the phone as soon as the provider    */
+/* accepts it. If the browser is closed, the GPU keeps working, and   */
+/* the app picks the job up again the next time it opens.             */
+/* ------------------------------------------------------------------ */
+
+const PENDING_KEY = 'gpuimg.pending.v1';
+const PENDING_MAX_AGE_MS = 24 * 60 * 60 * 1000; // after a day, providers have dropped the result
+
+function loadPending() {
+  try {
+    const record = JSON.parse(localStorage.getItem(PENDING_KEY) || 'null');
+    if (record && Date.now() - record.startedAt < PENDING_MAX_AGE_MS && PROVIDERS[record.providerId]) return record;
+  } catch { /* storage blocked or corrupt: nothing to resume */ }
+  clearPending();
+  return null;
+}
+
+function savePending(record) {
+  try { localStorage.setItem(PENDING_KEY, JSON.stringify(record)); } catch { /* can't resume after closing, but the run continues */ }
+}
+
+function clearPending() {
+  try { localStorage.removeItem(PENDING_KEY); } catch { /* nothing saved */ }
+}
+
+/* ------------------------------------------------------------------ */
+/* Starting a new image                                                */
+/* ------------------------------------------------------------------ */
+
 async function startGeneration() {
+  if (activeRun) return;
+
+  // Only one job at a time: if an earlier one is still out there, follow it instead.
+  const earlier = loadPending();
+  if (earlier) {
+    showError('Your earlier image is still on its way, so it comes first. Tap Cancel to drop it.');
+    followJob(earlier, { resumed: true });
+    return;
+  }
+
   const prompt = el.prompt.value.trim();
   if (!prompt) {
     showError('Type a description of the image first.');
@@ -200,60 +240,139 @@ async function startGeneration() {
     seed: Number.isFinite(seedInput) ? seedInput : Math.floor(Math.random() * 2 ** 31),
   };
 
-  hideError();
-  const controller = new AbortController();
-  const startedAt = Date.now();
-  activeRun = {
-    controller,
-    timer: setInterval(() => { el.elapsed.textContent = `${Math.round((Date.now() - startedAt) / 1000)}s`; }, 500),
-    wakeLock: await requestWakeLock(),
+  // Everything needed to finish this job later, even after the app is closed.
+  const record = {
+    providerId: provider.id,
+    job,
+    startedAt: Date.now(),
+    ticket: null,
+    // What to show and remember in history (the user's own words, not the added tags).
+    display: {
+      prompt,
+      negativePrompt: options.isCheckpoint ? el.negative.value.trim() : '',
+      guidance: options.isCheckpoint && el.guidance.value ? job.guidance : null,
+    },
   };
-  setBusy(true);
-  setStage('queue', 'Starting…');
-  el.elapsed.textContent = '0s';
+
+  hideError();
+  await beginRun(record.startedAt);
+  setStage('queue', `Sending your request to ${provider.label}…`);
+  try {
+    record.ticket = await provider.submit(job, settings, activeRun.controller.signal);
+  } catch (err) {
+    endRun();
+    if (err.name !== 'AbortError') showError(errorMessage(err));
+    return;
+  }
+  savePending(record);
+  await followJob(record);
+}
+
+/* ------------------------------------------------------------------ */
+/* Following a job to the end: wait -> download -> save -> show       */
+/* Used for new jobs and for jobs picked up after the app reopens.    */
+/* ------------------------------------------------------------------ */
+
+async function followJob(record, { resumed = false } = {}) {
+  if (!activeRun) await beginRun(record.startedAt);
+  activeRun.record = record;
+  const { signal } = activeRun.controller;
+  const provider = PROVIDERS[record.providerId];
+  if (resumed) setStage('queue', 'Picking up the image you started earlier…');
 
   try {
-    // Steps 1 and 2: the provider starts a GPU and generates the image.
-    const result = await provider.generate(job, settings, (stage, message) => setStage(stage, message), controller.signal);
+    // Steps 1 and 2: the provider's GPU makes the image (it may already be done).
+    const result = await provider.wait(record.ticket, settings, setStage, signal);
 
     // Step 3: download the image onto the phone.
     setStage('download', 'Downloading the image to your phone…');
-    const downloaded = await downloadImage(result, controller.signal);
+    const downloaded = await downloadImage(result, signal);
 
     // Step 4: keep it in history and show it.
+    const { job, display } = record;
     const item = {
       id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       createdAt: Date.now(),
-      prompt,
+      prompt: display.prompt,
       provider: provider.label,
       model: result.model,
-      width,
-      height,
+      width: job.width,
+      height: job.height,
       steps: job.steps,
-      negativePrompt: options.isCheckpoint ? el.negative.value.trim() : '',
-      guidance: options.isCheckpoint && el.guidance.value ? job.guidance : null,
+      negativePrompt: display.negativePrompt,
+      guidance: display.guidance,
       seed: result.seed ?? job.seed,
-      seconds: Math.round((Date.now() - startedAt) / 1000),
+      // Generation time is only meaningful if the app stayed open the whole way.
+      seconds: resumed ? null : Math.round((Date.now() - record.startedAt) / 1000),
       blob: downloaded.blob,           // null if only a link could be kept
       remoteUrl: downloaded.remoteUrl, // the provider's link, when there is one
     };
     await History.add(item);
+    clearPending();
     setStage('done', 'Done');
+    hideError();
     showItem(item);
     await renderHistory();
   } catch (err) {
     if (err.name === 'AbortError') {
+      // Only the Cancel button aborts.
+      provider.cancel(record.ticket, settings);
+      clearPending();
       showError('Cancelled. The provider was asked to stop the job.');
+    } else if (err.retryable) {
+      // The job is still at the provider: keep it saved and try again later.
+      showError(`${errorMessage(err)} Your image is still being made; it will be picked up when you're back online or reopen the app.`);
     } else {
-      console.error(err);
-      showError(err instanceof ProviderError ? err.message : `Something went wrong: ${err.message}`);
+      clearPending();
+      showError(resumed ? `Couldn't finish your earlier image. ${errorMessage(err)}` : errorMessage(err));
     }
   } finally {
-    clearInterval(activeRun.timer);
-    activeRun.wakeLock?.release().catch(() => {});
-    activeRun = null;
-    setBusy(false);
+    endRun();
   }
+}
+
+/** Picks up a saved job if there is one and nothing is running. */
+function resumePendingJob() {
+  if (activeRun) return;
+  const record = loadPending();
+  if (record) followJob(record, { resumed: true });
+}
+
+function errorMessage(err) {
+  if (err instanceof ProviderError) return err.message;
+  console.error(err);
+  return `Something went wrong: ${err.message}`;
+}
+
+/** Shows the progress panel and starts the elapsed-time clock. */
+async function beginRun(startedAt) {
+  const tick = () => { el.elapsed.textContent = formatElapsed(Date.now() - startedAt); };
+  activeRun = {
+    controller: new AbortController(),
+    timer: setInterval(tick, 500),
+    wakeLock: null,
+    record: null,
+  };
+  tick();
+  setBusy(true);
+  activeRun.wakeLock = await requestWakeLock();
+}
+
+function endRun() {
+  if (!activeRun) return;
+  clearInterval(activeRun.timer);
+  activeRun.wakeLock?.release().catch(() => {});
+  activeRun = null;
+  setBusy(false);
+}
+
+/** "42s", "3m 05s" or "2h 10m". */
+function formatElapsed(ms) {
+  const seconds = Math.max(0, Math.round(ms / 1000));
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}m ${String(seconds % 60).padStart(2, '0')}s`;
+  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
 }
 
 /**
@@ -569,6 +688,12 @@ async function init() {
   await History.open();
   await renderHistory();
   if (historyItems[0]) showItem(historyItems[0]);
+
+  // Finish any image that was still being made when the app was last closed.
+  resumePendingJob();
+  // ...or that was waiting for the connection to come back.
+  addEventListener('online', resumePendingJob);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) resumePendingJob(); });
 
   // First visit without a key: open Settings so the user knows where to start.
   let firstVisit = true;

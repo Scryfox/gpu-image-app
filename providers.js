@@ -5,14 +5,20 @@
  *
  *   {
  *     id, label,
- *     describe(settings) -> short text shown under the Generate button
- *     generate(job, settings, onStatus, signal) -> Promise<{ imageUrl?, imageBlob?, seed?, model }>
+ *     describe(settings)      -> short text shown under the Generate button
+ *     defaultSteps(settings)  -> steps used when the Steps box is blank
+ *     submit(job, settings, signal)            -> Promise<ticket>
+ *     wait(ticket, settings, onStatus, signal) -> Promise<{ imageUrl?, imageBlob?, seed?, model }>
+ *     cancel(ticket, settings)                 -> asks the provider to stop the job (best effort)
  *   }
  *
- *   job      = { prompt, width, height, steps, seed }
+ *   job      = { prompt, negativePrompt, guidance, width, height, steps, seed }
+ *   ticket   = plain JSON saying where to find the job at the provider. app.js saves it on the
+ *              phone, so if the browser is closed mid-job, wait() can pick it up again later.
+ *              It never contains API keys; those are read from settings each time.
  *   onStatus = (stage, message) => void, where stage is "queue" (waiting for / booting a GPU)
  *              or "running" (the GPU is generating)
- *   signal   = AbortSignal; aborting cancels polling and asks the provider to cancel the job
+ *   signal   = AbortSignal; aborting stops waiting (it does not cancel the job; cancel() does)
  */
 'use strict';
 
@@ -20,8 +26,17 @@
 /* Shared helpers                                                      */
 /* ------------------------------------------------------------------ */
 
-/** An error whose message is safe and helpful to show to the user as-is. */
-class ProviderError extends Error {}
+/**
+ * An error whose message is safe and helpful to show to the user as-is.
+ * `retryable` marks temporary trouble (no connection, server hiccup) where trying again
+ * later may work, as opposed to a final answer like a rejected key or a failed job.
+ */
+class ProviderError extends Error {
+  constructor(message, { retryable = false } = {}) {
+    super(message);
+    this.retryable = retryable;
+  }
+}
 
 /** Polling settings: start fast, slow down, give up after 20 minutes. */
 const POLL_START_MS = 1000;
@@ -51,8 +66,9 @@ async function requestJson(url, options, label) {
     response = await fetch(url, options);
   } catch (err) {
     if (err.name === 'AbortError') throw err;
-    // A TypeError here means the request never got an answer: offline, DNS, or blocked by the browser.
-    throw new ProviderError(`Couldn't reach ${label}. Check your internet connection and try again.`);
+    // A TypeError here means the request never got an answer: offline, or the phone
+    // suspended the page (iPhones do this when you switch apps).
+    throw new ProviderError(`Couldn't reach ${label}. Check your internet connection.`, { retryable: true });
   }
 
   const text = await response.text();
@@ -68,7 +84,9 @@ async function requestJson(url, options, label) {
     }
     const detail = body?.detail ?? body?.error ?? body?.message ?? text.slice(0, 300);
     const detailText = typeof detail === 'string' ? detail : JSON.stringify(detail);
-    throw new ProviderError(`${label} error (HTTP ${response.status}): ${detailText || 'no details given'}`);
+    // Rate limits and server errors are usually temporary.
+    const retryable = response.status === 429 || response.status >= 500;
+    throw new ProviderError(`${label} error (HTTP ${response.status}): ${detailText || 'no details given'}`, { retryable });
   }
   return body;
 }
@@ -76,17 +94,35 @@ async function requestJson(url, options, label) {
 /**
  * Calls `check()` repeatedly until it returns a truthy value, which is returned.
  * Waits a little longer between each attempt, up to POLL_MAX_MS.
+ * Temporary failures (see ProviderError.retryable) don't stop it: the job is still running at
+ * the provider, so it reports them through `onTrouble` and keeps trying until the time limit.
  */
-async function pollUntil(check, signal) {
+async function pollUntil(check, signal, onTrouble = () => {}) {
   const startedAt = Date.now();
   let delay = POLL_START_MS;
   while (Date.now() - startedAt < POLL_TIMEOUT_MS) {
-    const result = await check();
-    if (result) return result;
+    try {
+      const result = await check();
+      if (result) return result;
+    } catch (err) {
+      if (!err.retryable) throw err;
+      onTrouble(err);
+    }
     await sleep(delay, signal);
     delay = Math.min(delay * 1.3, POLL_MAX_MS);
   }
-  throw new ProviderError('Gave up after 20 minutes without a result. The provider may be overloaded; try again.');
+  // Retryable: the job may still finish at the provider, so the app keeps it to check again later.
+  throw new ProviderError('No result after 20 minutes of checking. The provider may be busy.', { retryable: true });
+}
+
+/** Runs `request()` once, retrying temporary failures for up to a few minutes. */
+function withRetries(request, signal, onTrouble) {
+  return pollUntil(async () => ({ value: await request() }), signal, onTrouble).then(r => r.value);
+}
+
+/** Status text for temporary connection trouble while a job keeps running remotely. */
+function troubleReporter(onStatus, stage) {
+  return err => onStatus(stage, `${err.message} Still trying: your image keeps generating meanwhile.`);
 }
 
 /** Guesses an image MIME type from the first characters of a base64 string. */
@@ -289,11 +325,16 @@ const FalProvider = {
     };
   },
 
-  async generate(job, settings, onStatus, signal) {
+  /** fal's auth headers, read from settings each time so keys aren't stored in tickets. */
+  headers(settings) {
     const key = settings.falKey.trim();
     if (!key) throw new ProviderError('Add your fal.ai API key in Settings first.');
+    return { Authorization: `Key ${key}`, 'Content-Type': 'application/json' };
+  },
 
-    const headers = { Authorization: `Key ${key}`, 'Content-Type': 'application/json' };
+  /** Puts the job in fal's queue. fal assigns (and if needed boots) a GPU for it. */
+  async submit(job, settings, signal) {
+    const headers = this.headers(settings);
     const model = falModelFor(settings);
     const isCheckpoint = model.endpoint === CHECKPOINT_ENDPOINT;
 
@@ -318,49 +359,55 @@ const FalProvider = {
       });
     }
 
-    // 1. Put the job in fal's queue. fal assigns (and if needed boots) a GPU for it.
-    onStatus('queue', 'Requesting a GPU from fal.ai…');
     const submitted = await requestJson(`https://queue.fal.run/${model.endpoint}`, {
       method: 'POST', headers, body: JSON.stringify(input), signal,
     }, 'fal.ai');
     const { status_url: statusUrl, response_url: responseUrl, cancel_url: cancelUrl } = submitted ?? {};
     if (!statusUrl || !responseUrl) throw new ProviderError('fal.ai accepted the job but sent back no status link.');
+    return { statusUrl, responseUrl, cancelUrl: cancelUrl ?? null, isCheckpoint, modelName: model.shortName };
+  },
 
-    // 2. Poll until the GPU has finished.
-    try {
-      await pollUntil(async () => {
-        const status = await requestJson(statusUrl, { headers, signal }, 'fal.ai');
-        switch (status?.status) {
-          case 'IN_QUEUE':
-            onStatus('queue', status.queue_position > 0
-              ? `Waiting for a GPU: ${status.queue_position} ahead of you`
-              : 'A GPU is being assigned…');
-            return false;
-          case 'IN_PROGRESS':
-            onStatus('running', isCheckpoint
-              ? 'The GPU is loading the model and generating (a model\'s first run can take a few minutes)…'
-              : 'The GPU is generating your image…');
-            return false;
-          case 'COMPLETED':
-            return true;
-          default:
-            throw new ProviderError(`fal.ai sent an unexpected status: ${status?.status}`);
-        }
-      }, signal);
-    } catch (err) {
-      // Don't pay for a job nobody is waiting for.
-      if (err.name === 'AbortError' && cancelUrl) fetch(cancelUrl, { method: 'PUT', headers }).catch(() => {});
-      throw err;
-    }
+  /** Polls until the GPU has finished, then fetches the result (a link to the image file). */
+  async wait(ticket, settings, onStatus, signal) {
+    const headers = this.headers(settings);
 
-    // 3. Fetch the result, which holds a link to the image file.
-    const result = await requestJson(responseUrl, { headers, signal }, 'fal.ai');
+    await pollUntil(async () => {
+      const status = await requestJson(ticket.statusUrl, { headers, signal }, 'fal.ai');
+      switch (status?.status) {
+        case 'IN_QUEUE':
+          onStatus('queue', status.queue_position > 0
+            ? `Waiting for a GPU: ${status.queue_position} ahead of you`
+            : 'A GPU is being assigned…');
+          return false;
+        case 'IN_PROGRESS':
+          onStatus('running', ticket.isCheckpoint
+            ? 'The GPU is loading the model and generating (a model\'s first run can take a few minutes)…'
+            : 'The GPU is generating your image…');
+          return false;
+        case 'COMPLETED':
+          return true;
+        default:
+          throw new ProviderError(`fal.ai sent an unexpected status: ${status?.status}`);
+      }
+    }, signal, troubleReporter(onStatus, 'running'));
+
+    const result = await withRetries(
+      () => requestJson(ticket.responseUrl, { headers, signal }, 'fal.ai'),
+      signal, troubleReporter(onStatus, 'running'));
     const image = result?.images?.[0];
     if (!image?.url) throw new ProviderError('fal.ai finished but returned no image.');
     if (result.has_nsfw_concepts?.[0]) {
       throw new ProviderError('fal.ai\'s safety filter blocked this image. Reword the prompt, or turn the filter off in Settings.');
     }
-    return { imageUrl: image.url, seed: result.seed ?? job.seed, model: model.shortName };
+    return { imageUrl: image.url, seed: result.seed, model: ticket.modelName };
+  },
+
+  /** Asks fal to drop the job, so you don't pay for an image nobody wants. */
+  cancel(ticket, settings) {
+    if (!ticket.cancelUrl) return;
+    try {
+      fetch(ticket.cancelUrl, { method: 'PUT', headers: this.headers(settings) }).catch(() => {});
+    } catch { /* no key: nothing to cancel with */ }
   },
 };
 
@@ -392,59 +439,74 @@ const RunPodProvider = {
     return 4;
   },
 
-  async generate(job, settings, onStatus, signal) {
+  headers(settings) {
     const key = settings.runpodKey.trim();
-    const endpoint = settings.runpodEndpoint.trim();
     if (!key) throw new ProviderError('Add your RunPod API key in Settings first.');
-    if (!endpoint) throw new ProviderError('Add a RunPod endpoint ID in Settings first.');
+    return { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' };
+  },
 
-    const headers = { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' };
-    const base = `https://api.runpod.ai/v2/${encodeURIComponent(endpoint)}`;
+  baseUrl(endpoint) {
+    return `https://api.runpod.ai/v2/${encodeURIComponent(endpoint)}`;
+  },
+
+  /** Submits the job. If no worker is warm, RunPod boots a GPU for it (a "cold start"). */
+  async submit(job, settings, signal) {
+    const headers = this.headers(settings);
+    const endpoint = settings.runpodEndpoint.trim();
+    if (!endpoint) throw new ProviderError('Add a RunPod endpoint ID in Settings first.');
     const input = fillTemplate(settings.runpodTemplate, job);
 
-    // 1. Submit the job. If no worker is warm, RunPod boots a GPU for it (a "cold start").
-    onStatus('queue', 'Asking RunPod to start a GPU worker…');
-    let job_ = await requestJson(`${base}/run`, {
+    const submitted = await requestJson(`${this.baseUrl(endpoint)}/run`, {
       method: 'POST', headers, body: JSON.stringify({ input }), signal,
     }, 'RunPod');
-    if (!job_?.id) throw new ProviderError('RunPod accepted the request but sent back no job ID.');
-    const jobId = job_.id;
+    if (!submitted?.id) throw new ProviderError('RunPod accepted the request but sent back no job ID.');
+    return { endpoint, jobId: submitted.id };
+  },
 
-    // 2. Poll until it finishes.
-    try {
-      job_ = await pollUntil(async () => {
-        const status = await requestJson(`${base}/status/${encodeURIComponent(jobId)}`, { headers, signal }, 'RunPod');
-        switch (status?.status) {
-          case 'IN_QUEUE':
-            onStatus('queue', 'Waiting for a GPU worker to boot (a cold start can take a minute or two)…');
-            return null;
-          case 'IN_PROGRESS':
-            onStatus('running', 'The GPU is generating your image…');
-            return null;
-          case 'COMPLETED':
-            return status;
-          case 'FAILED':
-          case 'CANCELLED':
-          case 'TIMED_OUT': {
-            const why = typeof status.error === 'string' ? status.error : JSON.stringify(status.error ?? '');
-            throw new ProviderError(`RunPod job ${status.status.toLowerCase().replace('_', ' ')}${why ? `: ${why.slice(0, 300)}` : ''}`);
-          }
-          default:
-            throw new ProviderError(`RunPod sent an unexpected status: ${status?.status}`);
+  /**
+   * Polls until the job finishes, then finds the image in its output.
+   * Note: RunPod keeps results of finished jobs for about 30 minutes.
+   */
+  async wait(ticket, settings, onStatus, signal) {
+    const headers = this.headers(settings);
+    const statusUrl = `${this.baseUrl(ticket.endpoint)}/status/${encodeURIComponent(ticket.jobId)}`;
+
+    const finished = await pollUntil(async () => {
+      const status = await requestJson(statusUrl, { headers, signal }, 'RunPod');
+      switch (status?.status) {
+        case 'IN_QUEUE':
+          onStatus('queue', 'Waiting for a GPU worker to boot (a cold start can take a minute or two)…');
+          return null;
+        case 'IN_PROGRESS':
+          onStatus('running', 'The GPU is generating your image…');
+          return null;
+        case 'COMPLETED':
+          return status;
+        case 'FAILED':
+        case 'CANCELLED':
+        case 'TIMED_OUT': {
+          const why = typeof status.error === 'string' ? status.error : JSON.stringify(status.error ?? '');
+          throw new ProviderError(`RunPod job ${status.status.toLowerCase().replace('_', ' ')}${why ? `: ${why.slice(0, 300)}` : ''}`);
         }
-      }, signal);
-    } catch (err) {
-      if (err.name === 'AbortError') fetch(`${base}/cancel/${encodeURIComponent(jobId)}`, { method: 'POST', headers }).catch(() => {});
-      throw err;
-    }
+        default:
+          throw new ProviderError(`RunPod sent an unexpected status: ${status?.status}`);
+      }
+    }, signal, troubleReporter(onStatus, 'running'));
 
-    // 3. Find the image wherever this worker put it in its output.
-    const imageUrl = findImageInOutput(job_.output);
+    const imageUrl = findImageInOutput(finished.output);
     if (!imageUrl) {
-      const preview = JSON.stringify(job_.output ?? null).slice(0, 200);
+      const preview = JSON.stringify(finished.output ?? null).slice(0, 200);
       throw new ProviderError(`RunPod finished, but no image was found in the output: ${preview}`);
     }
-    return { imageUrl, seed: job_.output?.seed ?? job.seed, model: endpoint };
+    return { imageUrl, seed: finished.output?.seed, model: ticket.endpoint };
+  },
+
+  cancel(ticket, settings) {
+    try {
+      fetch(`${this.baseUrl(ticket.endpoint)}/cancel/${encodeURIComponent(ticket.jobId)}`, {
+        method: 'POST', headers: this.headers(settings),
+      }).catch(() => {});
+    } catch { /* no key: nothing to cancel with */ }
   },
 };
 
@@ -464,7 +526,15 @@ const DemoProvider = {
     return 4;
   },
 
-  async generate(job, settings, onStatus, signal) {
+  /** Nothing to send anywhere: the ticket is just the job, so a closed app redraws it on reopen. */
+  async submit(job) {
+    return { job };
+  },
+
+  cancel() {},
+
+  async wait(ticket, settings, onStatus, signal) {
+    const job = ticket.job;
     onStatus('queue', 'Pretending to start a GPU…');
     await sleep(1200, signal);
     onStatus('running', 'Pretending to generate…');

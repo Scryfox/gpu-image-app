@@ -136,6 +136,9 @@ const el = {
   stage: $('stage'),
   placeholder: $('placeholder'),
   image: $('resultImage'),
+  newer: $('newerBtn'),
+  older: $('olderBtn'),
+  counter: $('counter'),
   progress: $('progress'),
   progressMessage: $('progressMessage'),
   elapsed: $('elapsed'),
@@ -401,9 +404,11 @@ async function followJob(record, { resumed = false } = {}) {
           // Generation time is only meaningful if the app stayed open the whole way.
           timedFrom: resumed ? null : lastFinishedAt,
         });
+        // Show the new image, unless the user has paged back to an older one.
+        const wasShowingNewest = !currentItem || currentItem.id === historyItems[0]?.id;
         await History.add(item);
-        showItem(item);
         await renderHistory();
+        if (wasShowingNewest) showItem(item);
       } catch (err) {
         // Cancel and "still working, try later" end the whole batch (handled below).
         if (err.name === 'AbortError' || err.retryable) throw err;
@@ -592,6 +597,7 @@ function showItem(item) {
   ].filter(Boolean).join(' · ');
   if (!item.blob) el.note.textContent += ' · stored as a link only (it may expire)';
   el.actions.hidden = false;
+  updatePaging();
 }
 
 function clearPreview() {
@@ -603,6 +609,41 @@ function clearPreview() {
   el.placeholder.hidden = false;
   el.stage.style.aspectRatio = '';
   el.actions.hidden = true;
+  updatePaging();
+}
+
+/* ------------------------------------------------------------------ */
+/* Paging through History in the big preview (swipe, arrows, keys)     */
+/* History is newest first, so step +1 is an older image.              */
+/* ------------------------------------------------------------------ */
+
+/** Position of the shown image in History, or -1. */
+function currentIndex() {
+  return currentItem ? historyItems.findIndex(i => i.id === currentItem.id) : -1;
+}
+
+/** The image `step` places away from the one shown, if there is one. */
+function pageAt(step) {
+  const index = currentIndex();
+  return index < 0 ? null : historyItems[index + step] ?? null;
+}
+
+function showPage(step) {
+  const item = pageAt(step);
+  if (item) showItem(item);
+}
+
+/** Shows or hides the arrows and the "3 of 12" counter, and marks the shown thumbnail. */
+function updatePaging() {
+  const index = currentIndex();
+  const paging = index >= 0 && historyItems.length > 1;
+  el.newer.hidden = !paging || !pageAt(-1);
+  el.older.hidden = !paging || !pageAt(1);
+  el.counter.hidden = !paging;
+  if (paging) el.counter.textContent = `${index + 1} of ${historyItems.length}`;
+  el.historyGrid.querySelectorAll('.thumb').forEach(thumb => {
+    thumb.classList.toggle('current', thumb.dataset.id === currentItem?.id);
+  });
 }
 
 /**
@@ -675,11 +716,15 @@ function reuseCurrent() {
   el.prompt.focus();
 }
 
+/** Deletes the shown image, then shows the next older one (or the newer one at the end). */
 async function deleteCurrent() {
   if (!currentItem) return;
+  const index = currentIndex();
   await History.remove(currentItem.id);
   clearPreview();
   await renderHistory();
+  const next = historyItems[index] ?? historyItems[index - 1];
+  if (next) showItem(next);
 }
 
 /* ------------------------------------------------------------------ */
@@ -734,6 +779,7 @@ async function renderHistory() {
     button.append(img);
     return button;
   }));
+  updatePaging(); // the counter and the highlighted thumbnail depend on the list
 }
 
 /* ------------------------------------------------------------------ */
@@ -868,6 +914,21 @@ function bindEvents() {
   el.save.addEventListener('click', saveCurrent);
   el.reuse.addEventListener('click', reuseCurrent);
   el.remove.addEventListener('click', deleteCurrent);
+
+  // Paging: swipe the image, tap the arrows, or use the arrow keys.
+  attachSwipe(el.stage, el.image, {
+    canSwipe: () => !activeRun && !!currentItem,
+    hasPage: step => !!pageAt(step),
+    turnPage: showPage,
+  });
+  el.newer.addEventListener('click', () => showPage(-1));
+  el.older.addEventListener('click', () => showPage(1));
+  document.addEventListener('keydown', event => {
+    if (activeRun || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (event.target.closest('input, textarea, select, dialog[open]')) return; // typing
+    if (event.key === 'ArrowLeft') showPage(-1);
+    else if (event.key === 'ArrowRight') showPage(1);
+  });
 
   el.historyGrid.addEventListener('click', event => {
     const button = event.target.closest('.thumb');

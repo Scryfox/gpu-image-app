@@ -27,6 +27,11 @@ reopen within that window. Saved jobs older than a day are forgotten.
 and is billed separately. Images appear one at a time as they finish, and a batch survives
 closing the app just like a single image. If one image fails, the others still arrive.
 
+**Swiping through images.** Swipe the big image left for older images and right for newer
+ones, or tap the ‹ › arrows (arrow keys work on a computer). The corner shows where you are,
+e.g. "3 of 12". Deleting an image moves on to the next one. While you're looking at an older
+image, newly finished ones go into History without pulling you away.
+
 **Saved prompts.** Tap **Save prompt** under the description to keep it, with its shape,
 negative prompt, steps and CFG. Open **Saved prompts** and tap one to load it. Saving with
 an existing name replaces that prompt. Saved prompts live in this browser only, so use
@@ -112,6 +117,7 @@ and set a spending limit at the provider to be safe.
 | `app.js` | Screen logic: settings, the generate flow, progress, saving, history |
 | `providers.js` | All network code for Civitai, Modal, fal.ai, RunPod and Demo, behind one shared interface |
 | `saved-prompts.js` | Saved prompts: storage, the list, and backup export/import |
+| `swipe.js` | The sideways swipe gesture used to page through images |
 | `sw.js` | Service worker: offline start and home-screen install (caches only the app's own files) |
 | `manifest.webmanifest`, `icon*.png`, `icon.svg` | Home-screen name and icons |
 | `modal_service/app.py` | The GPU server deployed to Modal: downloads checkpoints, generates images, small web API |

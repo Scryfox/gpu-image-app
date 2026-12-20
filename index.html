@@ -62,7 +62,23 @@
     border-radius: var(--radius); overflow: hidden; background: var(--panel);
     border: 1px solid var(--line); display: grid; place-items: center;
   }
-  .stage img { width: 100%; height: 100%; object-fit: contain; display: block; }
+  .stage img { width: 100%; height: 100%; object-fit: contain; display: block; user-select: none; -webkit-user-select: none; }
+  /* Sideways swipes page through images; up/down still scrolls the page. */
+  .stage { touch-action: pan-y; }
+  .stage .nav {
+    position: absolute; top: 50%; transform: translateY(-50%); z-index: 1;
+    width: 40px; height: 56px; border: 0; border-radius: 12px; padding: 0 0 4px;
+    background: rgba(20, 17, 15, 0.45); color: #fff; font-size: 34px; line-height: 1; cursor: pointer;
+  }
+  .stage .nav.prev { left: 8px; }
+  .stage .nav.next { right: 8px; }
+  .stage .counter {
+    position: absolute; top: 8px; right: 8px; z-index: 1; padding: 3px 10px; border-radius: 999px;
+    background: rgba(20, 17, 15, 0.55); color: #fff; font-size: 13px; font-variant-numeric: tabular-nums;
+  }
+  /* While generating, the progress panel covers the image: no paging. */
+  .stage.busy .nav, .stage.busy .counter { display: none; }
+  .thumb.current { outline: 2px solid var(--accent); outline-offset: 1px; }
   .stage.busy img { filter: blur(6px) brightness(0.4); }
   .placeholder { text-align: center; color: var(--muted); padding: 24px; }
   .placeholder svg { opacity: 0.5; margin-bottom: 8px; }
@@ -211,7 +227,11 @@
       </svg>
       <div>Your image will appear here</div>
     </div>
-    <img id="resultImage" alt="" hidden>
+    <img id="resultImage" alt="" draggable="false" hidden>
+    <!-- Paging through History: swipe the image, or use these. -->
+    <button class="nav prev" id="newerBtn" type="button" aria-label="Newer image" hidden>‹</button>
+    <button class="nav next" id="olderBtn" type="button" aria-label="Older image" hidden>›</button>
+    <span class="counter" id="counter" hidden></span>
     <div class="progress" id="progress" hidden>
       <ol id="progressSteps">
         <li>Starting a GPU</li>
@@ -446,6 +466,7 @@
 
 <script src="providers.js"></script>
 <script src="saved-prompts.js"></script>
+<script src="swipe.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

@@ -103,6 +103,7 @@
   .btn:disabled { opacity: 0.6; cursor: default; }
   .btn.danger { color: var(--danger); }
   .btn.small { min-height: 36px; padding: 6px 12px; font-size: 14px; }
+  .section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 
   /* ---------- Form ---------- */
   form { display: grid; gap: 12px; }
@@ -314,7 +315,11 @@
 
   <!-- Earlier images, saved on this phone -->
   <section>
-    <h2>History</h2>
+    <div class="section-head">
+      <h2>History</h2>
+      <!-- Two taps to confirm; hidden while History is empty. -->
+      <button class="btn danger small" type="button" id="clearHistoryBtn" hidden>Delete all</button>
+    </div>
     <p class="hint" id="historyEmpty">Images you generate are kept here, on this device.</p>
     <div class="grid" id="historyGrid"></div>
   </section>
@@ -421,10 +426,6 @@
     </div>
 
     <p class="hint">Keys are stored only in this browser on this device. Anyone with this device can see them.</p>
-
-    <div>
-      <button class="btn danger small" type="button" id="clearHistoryBtn">Clear image history</button>
-    </div>
 
     <div class="dialog-actions">
       <button class="btn" type="button" id="closeSettingsBtn">Cancel</button>

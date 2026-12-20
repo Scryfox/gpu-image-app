@@ -577,6 +577,30 @@ async function deleteCurrent() {
 
 let historyItems = [];
 
+/** "Delete all (N)" in the History heading; hidden when there's nothing to delete. */
+function updateClearHistoryButton() {
+  delete el.clearHistory.dataset.armed;
+  el.clearHistory.hidden = historyItems.length === 0;
+  el.clearHistory.textContent = `Delete all (${historyItems.length})`;
+}
+
+/**
+ * Deletes every saved image from this device. The first tap only asks for
+ * confirmation (native confirm() dialogs are clumsy on phones); a second tap
+ * within 4 seconds deletes.
+ */
+async function clearAllHistory() {
+  if (!el.clearHistory.dataset.armed) {
+    el.clearHistory.dataset.armed = '1';
+    el.clearHistory.textContent = `Tap again to delete ${historyItems.length} image${historyItems.length === 1 ? '' : 's'}`;
+    setTimeout(() => { if (el.clearHistory.dataset.armed) updateClearHistoryButton(); }, 4000);
+    return;
+  }
+  await History.clear();
+  clearPreview();
+  await renderHistory();
+}
+
 async function renderHistory() {
   historyItems = await History.all();
   // Free thumbnails of deleted items.
@@ -584,6 +608,7 @@ async function renderHistory() {
     if (!historyItems.some(i => i.id === id)) { URL.revokeObjectURL(url); thumbUrls.delete(id); }
   }
   el.historyEmpty.hidden = historyItems.length > 0;
+  updateClearHistoryButton();
   el.historyGrid.replaceChildren(...historyItems.map(item => {
     if (!thumbUrls.has(item.id) && item.blob) thumbUrls.set(item.id, URL.createObjectURL(item.blob));
     const button = document.createElement('button');
@@ -749,20 +774,7 @@ function bindEvents() {
   el.copyModalKey.addEventListener('click', copyModalKey);
   el.sRunpodTemplate.addEventListener('input', () => el.sRunpodTemplate.setCustomValidity(''));
   el.resetTemplate.addEventListener('click', () => { el.sRunpodTemplate.value = RUNPOD_DEFAULT_TEMPLATE; });
-  el.clearHistory.addEventListener('click', async () => {
-    if (!el.clearHistory.dataset.armed) {
-      // Two taps to confirm, since native confirm() dialogs are clumsy on phones.
-      el.clearHistory.dataset.armed = '1';
-      el.clearHistory.textContent = 'Tap again to delete all images';
-      setTimeout(() => { delete el.clearHistory.dataset.armed; el.clearHistory.textContent = 'Clear image history'; }, 4000);
-      return;
-    }
-    await History.clear();
-    clearPreview();
-    await renderHistory();
-    delete el.clearHistory.dataset.armed;
-    el.clearHistory.textContent = 'History cleared';
-  });
+  el.clearHistory.addEventListener('click', clearAllHistory);
 
   // Show/hide buttons for the API key fields.
   document.querySelectorAll('[data-reveal]').forEach(button => {

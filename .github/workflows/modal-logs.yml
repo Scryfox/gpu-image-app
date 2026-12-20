@@ -1,0 +1,43 @@
+# Shows recent logs from the GPU service on Modal, to diagnose slow or failed images.
+# Run it from GitHub: Actions tab -> "Show Modal service logs" -> Run workflow.
+# Needs only the MODAL_TOKEN_ID and MODAL_TOKEN_SECRET repository secrets.
+#
+# Privacy: this repository is public, so these logs are readable by anyone.
+# The service never prints prompts or keys, so the logs hold only timings,
+# model loading messages and errors.
+name: Show Modal service logs
+
+on:
+  workflow_dispatch:
+    inputs:
+      since:
+        description: 'How far back to look, e.g. 30m, 2h, 1d'
+        default: 2h
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  logs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+      MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+      SINCE: ${{ inputs.since }}
+    steps:
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Install the Modal command-line tool
+        run: pip install --quiet modal==1.7.1
+
+      - name: Running GPU containers right now
+        run: modal container list || true
+
+      - name: Recent service logs (newest last)
+        run: |
+          modal app logs gpu-image --since "$SINCE" --tail 400 \
+            --timestamps --show-container-id

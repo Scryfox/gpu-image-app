@@ -68,13 +68,18 @@ app = modal.App(APP_NAME)
 # Container images
 # --------------------------------------------------------------------------------------------
 
-gpu_image = modal.Image.debian_slim(python_version="3.12").pip_install(
-    "torch==2.15.0",
-    "diffusers==0.43.0",
-    "transformers==5.26.0",
-    "accelerate==1.16.0",
-    "safetensors==0.8.0",
-    "pillow==13.0.0",
+gpu_image = (
+    modal.Image.debian_slim(python_version="3.12")
+    .pip_install(
+        "torch==2.15.0",
+        "diffusers==0.43.0",
+        "transformers==5.26.0",
+        "accelerate==1.16.0",
+        "safetensors==0.8.0",
+        "pillow==13.0.0",
+    )
+    # Long prompts and (word:1.2) weights; see prompt_encoding.py.
+    .add_local_file(Path(__file__).parent / "prompt_encoding.py", "/root/prompt_encoding.py")
 )
 
 web_image = modal.Image.debian_slim(python_version="3.12").pip_install("fastapi[standard]==0.165.2")
@@ -144,13 +149,24 @@ class Generator:
         """Runs once, then is captured in the snapshot: read the checkpoint into CPU memory."""
         import torch
         from diffusers import EulerAncestralDiscreteScheduler, StableDiffusionXLPipeline
+        from diffusers.utils import logging as diffusers_logging
+        from transformers.utils import logging as transformers_logging
+
+        # Libraries' warnings can quote prompt text; keep prompts out of the logs.
+        diffusers_logging.set_verbosity_error()
+        transformers_logging.set_verbosity_error()
 
         path = MODELS_DIR / f"{self.model_id}.safetensors"
         if not path.exists():
             raise FileNotFoundError(f"Model '{self.model_id}' isn't downloaded. Run the deploy workflow with it.")
         self.pipe = StableDiffusionXLPipeline.from_single_file(str(path), torch_dtype=torch.float16)
-        # Euler Ancestral, as the model authors recommend.
-        self.pipe.scheduler = EulerAncestralDiscreteScheduler.from_config(self.pipe.scheduler.config)
+        # Euler Ancestral with the "Normal" schedule, as the model authors recommend and Civitai
+        # uses. "linspace" spacing starts from pure noise like ComfyUI/A1111's Normal schedule;
+        # diffusers' default ("leading") starts a little later, which can wash out the style.
+        self.pipe.scheduler = EulerAncestralDiscreteScheduler.from_config(
+            self.pipe.scheduler.config, timestep_spacing="linspace",
+        )
+        self.pipe.set_progress_bar_config(disable=True)  # keeps the logs readable
 
     @modal.enter(snap=False)
     def move_to_gpu(self):
@@ -160,7 +176,14 @@ class Generator:
     @modal.method()
     def generate(self, prompt: str, negative_prompt: str, width: int, height: int,
                  steps: int, guidance: float, seed: int) -> dict:
+        import sys
+
         import torch
+
+        # prompt_encoding.py is added to the container at /root (see gpu_image above).
+        if "/root" not in sys.path:
+            sys.path.insert(0, "/root")
+        from prompt_encoding import encode_prompts
 
         call_id = modal.current_function_call_id()
         progress.put(call_id, {"stage": "running", "step": 0, "steps": steps})
@@ -171,15 +194,17 @@ class Generator:
                 progress.put(call_id, {"stage": "running", "step": step, "steps": steps})
             return kwargs
 
+        # The whole prompt, however long, with (word:1.2) weights, read from the text encoders'
+        # penultimate layer: the same as Civitai's "clip skip 2" (diffusers' clip_skip must stay
+        # unset for that; clip_skip=1 would skip one layer more).
+        embeds = encode_prompts(self.pipe, prompt, negative_prompt)
+
         image = self.pipe(
-            prompt=prompt,
-            negative_prompt=negative_prompt or None,
+            **embeds,
             width=width,
             height=height,
             num_inference_steps=steps,
             guidance_scale=guidance,
-            # Diffusers counts layers to skip from the end, so 1 here is "clip skip 2" in A1111/Civitai.
-            clip_skip=1,
             generator=torch.Generator("cuda").manual_seed(seed),
             callback_on_step_end=report_step,
         ).images[0]

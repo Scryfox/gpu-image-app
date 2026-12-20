@@ -3,8 +3,9 @@
 # Needs only the MODAL_TOKEN_ID and MODAL_TOKEN_SECRET repository secrets.
 #
 # Privacy: this repository is public, so these logs are readable by anyone.
-# The service never prints prompts or keys, so the logs hold only timings,
-# model loading messages and errors.
+# The service never prints prompts or keys and silences library warnings that
+# could quote them; as a second guard, lines that might quote prompt text
+# (e.g. old "input was truncated" warnings) are dropped below.
 name: Show Modal service logs
 
 on:
@@ -40,4 +41,5 @@ jobs:
       - name: Recent service logs (newest last)
         run: |
           modal app logs gpu-image --since "$SINCE" --tail 400 \
-            --timestamps --show-container-id
+            --timestamps --show-container-id \
+            | grep -viE 'truncat|prompt|removed_text' || true

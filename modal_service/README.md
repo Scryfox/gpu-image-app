@@ -46,6 +46,8 @@ each). The first run takes roughly 10 minutes, mostly downloading the model.
 - **The very first image** takes a few minutes: Modal builds the software image and saves a
   snapshot of the loaded model. After that, a GPU starts in roughly 10–30 seconds.
 - **Images in a row** are fast (about 10–15 seconds each) while the GPU is still on.
+- **Long prompts and weights:** the whole prompt is used, however long (it's read in
+  75-token pieces, as on Civitai), and `(word:1.3)`, `(word)` and `[word]` change emphasis.
 - **Several images at once:** the images of a batch queue up for the same GPU, one after
   another, so you pay for one start-up instead of several.
 - **Busy GPUs:** the service asks for an L4 first, then an A10G, then an L40S, so it isn't

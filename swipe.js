@@ -12,7 +12,8 @@
  *     hasPage:  step => true,         // is there an image at step +1 (next) / -1 (previous)?
  *     turnPage: step => {},           // show that image (called mid-animation)
  *   });
- * Swiping left is step +1 and swiping right is step -1, as in a photo gallery.
+ * Swiping left is step +1 (the next image) and swiping right is step -1 (the previous one),
+ * as in a photo gallery.
  */
 
 'use strict';

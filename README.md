@@ -27,9 +27,10 @@ reopen within that window. Saved jobs older than a day are forgotten.
 and is billed separately. Images appear one at a time as they finish, and a batch survives
 closing the app just like a single image. If one image fails, the others still arrive.
 
-**Swiping through images.** Swipe the big image left for older images and right for newer
-ones, or tap the ‹ › arrows (arrow keys work on a computer). The corner shows where you are,
-e.g. "3 of 12". Deleting an image moves on to the next one. While you're looking at an older
+**Swiping through images.** Images run oldest to newest, like a camera roll: swipe the big
+image right for older images and left for newer ones, or tap the ‹ › arrows (arrow keys work
+on a computer). The corner shows where you are, counted from the oldest, so the newest image
+is e.g. "12 of 12". Deleting an image moves on to the next one. While you're looking at an older
 image, newly finished ones go into History without pulling you away.
 
 **Saved prompts.** Tap **Save prompt** under the description to keep it, with its shape,

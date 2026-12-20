@@ -614,7 +614,9 @@ function clearPreview() {
 
 /* ------------------------------------------------------------------ */
 /* Paging through History in the big preview (swipe, arrows, keys)     */
-/* History is newest first, so step +1 is an older image.              */
+/* Images run oldest to newest, left to right, like a camera roll:     */
+/* step +1 (swipe left, ›, →) is a newer image. Note that historyItems */
+/* itself is stored newest first.                                      */
 /* ------------------------------------------------------------------ */
 
 /** Position of the shown image in History, or -1. */
@@ -622,10 +624,10 @@ function currentIndex() {
   return currentItem ? historyItems.findIndex(i => i.id === currentItem.id) : -1;
 }
 
-/** The image `step` places away from the one shown, if there is one. */
+/** The image `step` places away from the one shown (+1 newer, -1 older), if there is one. */
 function pageAt(step) {
   const index = currentIndex();
-  return index < 0 ? null : historyItems[index + step] ?? null;
+  return index < 0 ? null : historyItems[index - step] ?? null;
 }
 
 function showPage(step) {
@@ -637,10 +639,11 @@ function showPage(step) {
 function updatePaging() {
   const index = currentIndex();
   const paging = index >= 0 && historyItems.length > 1;
-  el.newer.hidden = !paging || !pageAt(-1);
-  el.older.hidden = !paging || !pageAt(1);
+  el.older.hidden = !paging || !pageAt(-1);
+  el.newer.hidden = !paging || !pageAt(1);
   el.counter.hidden = !paging;
-  if (paging) el.counter.textContent = `${index + 1} of ${historyItems.length}`;
+  // Counted from the oldest, so the newest image is "12 of 12".
+  if (paging) el.counter.textContent = `${historyItems.length - index} of ${historyItems.length}`;
   el.historyGrid.querySelectorAll('.thumb').forEach(thumb => {
     thumb.classList.toggle('current', thumb.dataset.id === currentItem?.id);
   });
@@ -921,13 +924,13 @@ function bindEvents() {
     hasPage: step => !!pageAt(step),
     turnPage: showPage,
   });
-  el.newer.addEventListener('click', () => showPage(-1));
-  el.older.addEventListener('click', () => showPage(1));
+  el.older.addEventListener('click', () => showPage(-1));
+  el.newer.addEventListener('click', () => showPage(1));
   document.addEventListener('keydown', event => {
     if (activeRun || event.altKey || event.ctrlKey || event.metaKey) return;
     if (event.target.closest('input, textarea, select, dialog[open]')) return; // typing
-    if (event.key === 'ArrowLeft') showPage(-1);
-    else if (event.key === 'ArrowRight') showPage(1);
+    if (event.key === 'ArrowLeft') showPage(-1);      // older
+    else if (event.key === 'ArrowRight') showPage(1); // newer
   });
 
   el.historyGrid.addEventListener('click', event => {

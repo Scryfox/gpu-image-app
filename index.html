@@ -277,14 +277,34 @@
     <div class="field">
       <label for="sProvider">GPU provider</label>
       <select id="sProvider">
-        <option value="fal">fal.ai (recommended)</option>
+        <option value="civitai">Civitai (furry models)</option>
+        <option value="fal">fal.ai (FLUX, general purpose)</option>
         <option value="runpod">RunPod Serverless</option>
         <option value="demo">Demo (no GPU, no cost)</option>
       </select>
     </div>
 
+    <!-- Civitai -->
+    <div class="field" data-provider="civitai">
+      <label for="sCivitaiKey">Civitai API key</label>
+      <div class="key-row">
+        <input id="sCivitaiKey" type="password" autocomplete="off" spellcheck="false">
+        <button class="btn" type="button" data-reveal="sCivitaiKey">Show</button>
+      </div>
+      <p class="hint">Create one at <a href="https://civitai.com/user/account" target="_blank" rel="noopener">civitai.com/user/account</a> → API Keys. Images are paid with Buzz from your Civitai account: about 3 Buzz each (1,000 Buzz is $1).</p>
+    </div>
+    <div class="field" data-provider="civitai">
+      <label for="sCivitaiModel">Model</label>
+      <select id="sCivitaiModel"></select>
+      <div class="field" id="sCivitaiCustomRow" hidden>
+        <label for="sCivitaiCustom">Other Civitai model</label>
+        <input id="sCivitaiCustom" type="text" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="https://civitai.com/models/…?modelVersionId=…">
+        <p class="hint">Open the model on Civitai, pick the version, then copy the page link (it must include ?modelVersionId=). Stable Diffusion XL, Illustrious, Pony and NoobAI models work.</p>
+      </div>
+    </div>
+
     <!-- fal.ai -->
-    <div class="field" data-provider="fal">
+    <div class="field" data-provider="fal" hidden>
       <label for="sFalKey">fal.ai API key</label>
       <div class="key-row">
         <input id="sFalKey" type="password" autocomplete="off" spellcheck="false" placeholder="xxxxxxxx-xxxx-…:xxxxxxxx">
@@ -292,25 +312,15 @@
       </div>
       <p class="hint">Create one at <a href="https://fal.ai/dashboard/keys" target="_blank" rel="noopener">fal.ai/dashboard/keys</a>. You pay fal per image; there is no GPU left running.</p>
     </div>
-    <div class="field" data-provider="fal">
+    <div class="field" data-provider="fal" hidden>
       <label for="sFalModel">Model</label>
       <select id="sFalModel"></select>
-      <div class="field" id="sFalCustomRow" hidden>
-        <label for="sFalCustom">Custom checkpoint</label>
-        <input id="sFalCustom" type="text" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="owner/model or https://civitai.com/api/download/models/…">
-        <p class="hint">A Stable Diffusion XL model: a Hugging Face ID, or a Civitai download link (copy it from the model page's Download button).</p>
-      </div>
     </div>
-    <div class="field" data-provider="fal">
-      <label for="sCivitaiKey">Civitai API key</label>
-      <div class="key-row">
-        <input id="sCivitaiKey" type="password" autocomplete="off" spellcheck="false">
-        <button class="btn" type="button" data-reveal="sCivitaiKey">Show</button>
-      </div>
-      <p class="hint">Needed for models hosted on Civitai, like Lox's Furry Land. Create one at <a href="https://civitai.com/user/account" target="_blank" rel="noopener">civitai.com/user/account</a> → API Keys. It is passed to fal.ai so their GPU can download the model.</p>
-    </div>
-    <div class="field" data-provider="fal">
+
+    <!-- Shared -->
+    <div class="field">
       <label class="check"><input type="checkbox" id="sSafety" checked> Safety filter (blocks explicit images)</label>
+      <p class="hint">On Civitai, explicit images also need Buzz that allows mature content.</p>
     </div>
 
     <!-- RunPod -->

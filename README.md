@@ -18,7 +18,7 @@ downloads it to your phone and shows it. It can be installed to your home screen
 it keeps going without you. As soon as the provider accepts a job, the app saves its
 tracking details on your phone. When you reopen the app, it checks on the job and then
 downloads and shows the image. Switching apps or losing signal briefly doesn't fail a job
-either: the app keeps retrying, and the image arrives when you're back. fal.ai keeps
+either: the app keeps retrying, and the image arrives when you're back. Civitai and fal.ai keep
 results for a long time; RunPod keeps them for about 30 minutes after a job finishes, so
 reopen within that window. Saved jobs older than a day are forgotten.
 
@@ -28,31 +28,31 @@ No GPU is left running between images: you pay per image or per second of GPU ti
 
 | Provider | What you need | Cost (roughly) |
 |---|---|---|
-| **fal.ai** (default) | API key from https://fal.ai/dashboard/keys | FLUX schnell is about $0.003 per megapixel |
+| **Civitai** (default, furry models) | Civitai API key + Buzz on your Civitai account | About 3 Buzz per image (1,000 Buzz = $1) |
+| **fal.ai** (FLUX, general purpose) | API key from https://fal.ai/dashboard/keys | FLUX schnell is about $0.003 per megapixel |
 | **RunPod Serverless** | API key + an endpoint ID (a public one, or one you deployed) | Per second of GPU time |
 | **Demo** | Nothing | Free. Draws a placeholder locally, so you can try the app |
 
-### Furry models (fal.ai)
+### Furry models (Civitai)
 
-These run as Stable Diffusion XL checkpoints on fal.ai, which downloads the model onto its GPU.
-The first image from a model can take a few minutes while it downloads (about 7 GB); after
-that it's much faster.
+These run on Civitai's own GPUs, which already have the models loaded, so there's no
+download wait. Images are paid with Buzz from your Civitai account. (They used to run on
+fal.ai, but fal retired its endpoint for custom models in late 2026.)
 
-| Model | Where it comes from | Needs |
-|---|---|---|
-| **Lox's Furry Land V5** (default) | [Civitai, by DrLox](https://civitai.com/models/1977081) | fal.ai key + Civitai API key |
-| **Nova Furry XL v12** | [Hugging Face copy](https://huggingface.co/John6666/nova-furry-xl-il-v120-sdxl) of Crody's model | fal.ai key |
-| **NoobAI-XL 1.1** | [Hugging Face](https://huggingface.co/Laxhar/noobai-XL-1.1) | fal.ai key |
-| **Custom checkpoint** | Any SDXL Hugging Face ID or Civitai download link | fal.ai key (+ Civitai key for Civitai links) |
+| Model | Civitai page |
+|---|---|
+| **Lox's Furry Land V5** (default) | https://civitai.com/models/1977081, by DrLox |
+| **Nova Furry XL v18** | https://civitai.com/models/503815, by Crody |
+| **Indigo Furry Mix XL** | https://civitai.com/models/579632, by indigowing |
+| **Other Civitai model** | Paste any SDXL / Illustrious / Pony / NoobAI model link that includes `?modelVersionId=` |
 
+- **Civitai key:** civitai.com → Account settings → API Keys.
 - Each model comes with its author's recommended settings: Euler A sampler, 28 steps,
   CFG 5.5, quality tags added to the front of your prompt, and a default negative prompt.
   You can change all of these under **Advanced**.
 - Prompts work best as e621-style tags: `wolf, anthro, male, red scarf, snowy forest, night`.
-- **Civitai key:** create one at civitai.com → Account settings → API Keys. It is sent to
-  fal.ai inside the download link so their GPU can fetch the model.
-- **Safety filter** (Settings) is on by default and blocks explicit images. Turn it off to
-  allow them.
+- **Safety filter** (Settings) is on by default and asks the provider to withhold explicit
+  images. On Civitai, explicit images also need Buzz that permits mature content.
 - Respect each model's licence: Lox's Furry Land asks for credit to its author, and limits
   commercial use.
 
@@ -88,12 +88,12 @@ and set a spending limit at the provider to be safe.
 |---|---|
 | `index.html` | Page layout and styles |
 | `app.js` | Screen logic: settings, the generate flow, progress, saving, history |
-| `providers.js` | All network code for fal.ai, RunPod and Demo, behind one shared interface |
+| `providers.js` | All network code for Civitai, fal.ai, RunPod and Demo, behind one shared interface |
 | `sw.js` | Service worker: offline start and home-screen install (caches only the app's own files) |
 | `manifest.webmanifest`, `icon*.png`, `icon.svg` | Home-screen name and icons |
 
-**Adding a provider:** add an object with `id`, `label`, `describe()`, `defaultSteps()` and
-`generate()` to `providers.js`, register it in `PROVIDERS`, and add an `<option>` plus its
+**Adding a provider:** add an object with `id`, `label`, `describe()`, `defaultSteps()`,
+`submit()`, `wait()` and `cancel()` to `providers.js`, register it in `PROVIDERS`, and add an `<option>` plus its
 settings fields (marked `data-provider="<id>"`) in `index.html`.
 
 **After changing files:** bump `CACHE_NAME` in `sw.js` so installed copies pick up the change.

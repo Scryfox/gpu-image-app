@@ -82,7 +82,8 @@ async function requestJson(url, options, label) {
     if (response.status === 402) {
       throw new ProviderError(`${label} says your account is out of credit (HTTP 402). Add funds on their website.`);
     }
-    const detail = body?.detail ?? body?.error ?? body?.message ?? text.slice(0, 300);
+    const detail = body?.detail ?? body?.error ?? body?.message
+      ?? (body?.errors ? JSON.stringify(body.errors) : null) ?? body?.title ?? text.slice(0, 300);
     const detailText = typeof detail === 'string' ? detail : JSON.stringify(detail);
     // Rate limits and server errors are usually temporary.
     const retryable = response.status === 429 || response.status >= 500;
@@ -212,93 +213,18 @@ function fillTemplate(templateText, job) {
 
 /* ------------------------------------------------------------------ */
 /* fal.ai — serverless GPUs, pay per image. Docs: https://docs.fal.ai  */
+/* General-purpose FLUX models. (fal retired its endpoint for custom  */
+/* checkpoints in late 2026, so furry models run on Civitai instead.) */
 /* ------------------------------------------------------------------ */
 
-/*
- * Models offered for fal.ai. Two kinds:
- *
- *  - Hosted models (FLUX): fal runs them at their own endpoint.
- *  - Checkpoints: any Stable Diffusion XL file from Hugging Face or Civitai, run on fal's
- *    "fal-ai/lora" endpoint, which loads the file named in `checkpoint` onto the GPU.
- *    These take a negative prompt, a guidance (CFG) value, a sampler and quality tags.
- *
- * Defaults for each checkpoint follow its author's recommended settings.
- */
-const CHECKPOINT_ENDPOINT = 'fal-ai/lora';
-
-/** Shared defaults for Illustrious / NoobAI-based furry checkpoints. */
-const ILLUSTRIOUS_DEFAULTS = {
-  endpoint: CHECKPOINT_ENDPOINT,
-  steps: 28,
-  guidance: 5.5,
-  scheduler: 'Euler A',
-};
-
 const FAL_MODELS = [
-  {
-    ...ILLUSTRIOUS_DEFAULTS,
-    id: 'lox-furry-land-v5',
-    label: "Lox's Furry Land V5 (needs Civitai key)",
-    shortName: "Lox's Furry Land V5",
-    // https://civitai.com/models/1977081 by DrLox; version 2820070 = V5.0
-    checkpoint: 'https://civitai.com/api/download/models/2820070',
-    qualityTags: 'masterpiece, best quality, amazing quality, very aesthetic, absurdres, furry, anthro',
-    negative: 'worst_quality, bad_quality, poorly_detailed',
-  },
-  {
-    ...ILLUSTRIOUS_DEFAULTS,
-    id: 'nova-furry-xl-v12',
-    label: 'Nova Furry XL v12',
-    shortName: 'Nova Furry XL',
-    // https://huggingface.co/John6666/nova-furry-xl-il-v120-sdxl (original by Crody on Civitai)
-    checkpoint: 'John6666/nova-furry-xl-il-v120-sdxl',
-    qualityTags: 'masterpiece, best quality, amazing quality, very aesthetic, absurdres, furry, anthro',
-    negative: 'worst quality, bad quality, low quality, lowres, bad anatomy, signature, watermark',
-  },
-  {
-    ...ILLUSTRIOUS_DEFAULTS,
-    id: 'noobai-xl-1.1',
-    label: 'NoobAI-XL 1.1 (anime + furry base)',
-    shortName: 'NoobAI-XL 1.1',
-    // https://huggingface.co/Laxhar/noobai-XL-1.1
-    checkpoint: 'Laxhar/noobai-XL-1.1',
-    qualityTags: 'masterpiece, best quality, newest, absurdres, highres, furry, anthro',
-    negative: 'worst quality, old, early, low quality, lowres, signature, username, logo, bad hands, mutated hands',
-  },
-  {
-    ...ILLUSTRIOUS_DEFAULTS,
-    id: 'custom-checkpoint',
-    label: 'Custom checkpoint (link set below)',
-    shortName: 'Custom checkpoint',
-    checkpoint: null, // taken from settings.falCustomModel
-    qualityTags: '',
-    negative: '',
-  },
-  { id: 'fal-ai/flux/schnell', endpoint: 'fal-ai/flux/schnell', label: 'FLUX.1 [schnell]: fast, general purpose', shortName: 'FLUX.1 schnell', steps: 4 },
-  { id: 'fal-ai/flux/dev', endpoint: 'fal-ai/flux/dev', label: 'FLUX.1 [dev]: general purpose, higher quality', shortName: 'FLUX.1 dev', steps: 28 },
+  { id: 'fal-ai/flux/schnell', label: 'FLUX.1 [schnell]: fast, general purpose', shortName: 'FLUX.1 schnell', steps: 4 },
+  { id: 'fal-ai/flux/dev', label: 'FLUX.1 [dev]: general purpose, higher quality', shortName: 'FLUX.1 dev', steps: 28 },
 ];
 
 /** The chosen model's settings (falls back to the first model if the saved one was removed). */
 function falModelFor(settings) {
   return FAL_MODELS.find(m => m.id === settings.falModel) ?? FAL_MODELS[0];
-}
-
-/**
- * Where fal should download a checkpoint from. Civitai only allows downloads with an API key,
- * which is added to the link as ?token=. Hugging Face IDs and other links are used as they are.
- */
-function checkpointSource(model, settings) {
-  const source = (model.checkpoint ?? settings.falCustomModel ?? '').trim();
-  if (!source) throw new ProviderError('Paste a Hugging Face model ID or a download link for the custom checkpoint in Settings.');
-  if (!/^https:\/\/civitai\.com\//i.test(source)) return source;
-
-  const civitaiKey = settings.civitaiKey.trim();
-  if (!civitaiKey) {
-    throw new ProviderError('This model is downloaded from Civitai, which needs your Civitai API key. Add it in Settings.');
-  }
-  const url = new URL(source);
-  url.searchParams.set('token', civitaiKey);
-  return url.toString();
 }
 
 const FalProvider = {
@@ -313,18 +239,6 @@ const FalProvider = {
     return falModelFor(settings).steps;
   },
 
-  /** What the Advanced section offers for the chosen model (see app.js). */
-  modelOptions(settings) {
-    const model = falModelFor(settings);
-    const isCheckpoint = model.endpoint === CHECKPOINT_ENDPOINT;
-    return {
-      isCheckpoint,
-      guidance: model.guidance ?? null,
-      negative: model.negative ?? '',
-      qualityTags: model.qualityTags ?? '',
-    };
-  },
-
   /** fal's auth headers, read from settings each time so keys aren't stored in tickets. */
   headers(settings) {
     const key = settings.falKey.trim();
@@ -336,9 +250,6 @@ const FalProvider = {
   async submit(job, settings, signal) {
     const headers = this.headers(settings);
     const model = falModelFor(settings);
-    const isCheckpoint = model.endpoint === CHECKPOINT_ENDPOINT;
-
-    // Inputs every fal image model understands.
     const input = {
       prompt: job.prompt,
       image_size: { width: job.width, height: job.height },
@@ -347,24 +258,12 @@ const FalProvider = {
       num_images: 1,
       enable_safety_checker: settings.safetyFilter !== false,
     };
-    // Extra inputs for Stable Diffusion XL checkpoints.
-    if (isCheckpoint) {
-      Object.assign(input, {
-        model_name: checkpointSource(model, settings),
-        negative_prompt: job.negativePrompt ?? '',
-        guidance_scale: job.guidance ?? model.guidance,
-        scheduler: model.scheduler,
-        prompt_weighting: true, // allows (word:1.2) emphasis and prompts longer than 77 tokens
-        image_format: 'png',
-      });
-    }
-
-    const submitted = await requestJson(`https://queue.fal.run/${model.endpoint}`, {
+    const submitted = await requestJson(`https://queue.fal.run/${model.id}`, {
       method: 'POST', headers, body: JSON.stringify(input), signal,
     }, 'fal.ai');
     const { status_url: statusUrl, response_url: responseUrl, cancel_url: cancelUrl } = submitted ?? {};
     if (!statusUrl || !responseUrl) throw new ProviderError('fal.ai accepted the job but sent back no status link.');
-    return { statusUrl, responseUrl, cancelUrl: cancelUrl ?? null, isCheckpoint, modelName: model.shortName };
+    return { statusUrl, responseUrl, cancelUrl: cancelUrl ?? null, modelName: model.shortName };
   },
 
   /** Polls until the GPU has finished, then fetches the result (a link to the image file). */
@@ -380,9 +279,7 @@ const FalProvider = {
             : 'A GPU is being assigned…');
           return false;
         case 'IN_PROGRESS':
-          onStatus('running', ticket.isCheckpoint
-            ? 'The GPU is loading the model and generating (a model\'s first run can take a few minutes)…'
-            : 'The GPU is generating your image…');
+          onStatus('running', 'The GPU is generating your image…');
           return false;
         case 'COMPLETED':
           return true;
@@ -407,6 +304,178 @@ const FalProvider = {
     if (!ticket.cancelUrl) return;
     try {
       fetch(ticket.cancelUrl, { method: 'PUT', headers: this.headers(settings) }).catch(() => {});
+    } catch { /* no key: nothing to cancel with */ }
+  },
+};
+
+/* ------------------------------------------------------------------ */
+/* Civitai Generator — runs Civitai-hosted models (the furry          */
+/* checkpoints) on Civitai's GPUs, paid with Buzz from your account.  */
+/* API: https://orchestration.civitai.com/openapi/v2.json             */
+/* ------------------------------------------------------------------ */
+
+const CIVITAI_API = 'https://orchestration.civitai.com/v2/consumer';
+
+/*
+ * Models are named by Civitai "AIR" ids: urn:air:<family>:checkpoint:civitai:<modelId>@<versionId>.
+ * Defaults follow each model author's recommended settings.
+ */
+const CIVITAI_MODELS = [
+  {
+    id: 'lox-furry-land-v5',
+    label: "Lox's Furry Land V5",
+    // https://civitai.com/models/1977081 by DrLox
+    air: 'urn:air:sdxl:checkpoint:civitai:1977081@2820070',
+    qualityTags: 'masterpiece, best quality, amazing quality, very aesthetic, absurdres, furry, anthro',
+    negative: 'worst_quality, bad_quality, poorly_detailed',
+  },
+  {
+    id: 'nova-furry-xl-v18',
+    label: 'Nova Furry XL v18',
+    // https://civitai.com/models/503815 by Crody (IL v18.0 A)
+    air: 'urn:air:sdxl:checkpoint:civitai:503815@2943166',
+    qualityTags: 'masterpiece, best quality, amazing quality, very aesthetic, absurdres, furry, anthro',
+    negative: 'worst quality, bad quality, low quality, lowres, bad anatomy, signature, watermark',
+  },
+  {
+    id: 'indigo-furry-mix-xl',
+    label: 'Indigo Furry Mix XL',
+    // https://civitai.com/models/579632 by indigowing (CkNoob EPS 11)
+    air: 'urn:air:sdxl:checkpoint:civitai:579632@2766259',
+    qualityTags: 'masterpiece, best quality, newest, absurdres, highres, furry, anthro',
+    negative: 'worst quality, old, early, low quality, lowres, signature, username, logo, bad hands, mutated hands',
+  },
+  {
+    id: 'custom',
+    label: 'Other Civitai model (set below)',
+    air: null, // from settings.civitaiCustomModel
+    qualityTags: '',
+    negative: '',
+  },
+].map(model => ({ steps: 28, guidance: 5.5, scheduler: 'eulerA', clipSkip: 2, ...model }));
+
+function civitaiModelFor(settings) {
+  return CIVITAI_MODELS.find(m => m.id === settings.civitaiModel) ?? CIVITAI_MODELS[0];
+}
+
+/**
+ * Turns what the user pasted for "Other Civitai model" into an AIR id. Accepts an AIR id, or a
+ * model page link that names a version, e.g. https://civitai.com/models/1977081?modelVersionId=2820070
+ */
+function civitaiAirFor(model, settings) {
+  if (model.air) return model.air;
+  const text = (settings.civitaiCustomModel ?? '').trim();
+  if (/^urn:air:/i.test(text)) return text;
+  const match = text.match(/civitai\.com\/models\/(\d+)[^?#]*\?(?:[^#]*&)?modelVersionId=(\d+)/i);
+  if (match) return `urn:air:sdxl:checkpoint:civitai:${match[1]}@${match[2]}`;
+  throw new ProviderError('For "Other Civitai model", paste a model page link that includes ?modelVersionId= (pick the version on the page first), or an AIR id.');
+}
+
+const CivitaiProvider = {
+  id: 'civitai',
+  label: 'Civitai',
+
+  describe(settings) {
+    const model = civitaiModelFor(settings);
+    return `Civitai · ${model.air ? model.label : 'other model'}`;
+  },
+
+  defaultSteps(settings) {
+    return civitaiModelFor(settings).steps;
+  },
+
+  /** These are Stable Diffusion XL checkpoints: they take a negative prompt, CFG and quality tags. */
+  modelOptions(settings) {
+    const model = civitaiModelFor(settings);
+    return { isCheckpoint: true, guidance: model.guidance, negative: model.negative, qualityTags: model.qualityTags };
+  },
+
+  headers(settings) {
+    const key = settings.civitaiKey.trim();
+    if (!key) throw new ProviderError('Add your Civitai API key in Settings first.');
+    return { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' };
+  },
+
+  /** Submits a one-step "textToImage" workflow. Civitai picks a GPU that has the model loaded. */
+  async submit(job, settings, signal) {
+    const model = civitaiModelFor(settings);
+    const body = {
+      tags: ['gpu-image-app'],
+      // The safety filter asks Civitai to withhold mature results.
+      allowMatureContent: settings.safetyFilter === false,
+      steps: [{
+        $type: 'textToImage',
+        name: 'image',
+        input: {
+          model: civitaiAirFor(model, settings),
+          prompt: job.prompt,
+          negativePrompt: job.negativePrompt ?? '',
+          scheduler: model.scheduler,
+          steps: job.steps,
+          cfgScale: job.guidance ?? model.guidance,
+          width: job.width,
+          height: job.height,
+          seed: job.seed,
+          clipSkip: model.clipSkip,
+          outputFormat: 'jpeg', // PNG costs 2 extra Buzz per image
+        },
+      }],
+    };
+    const workflow = await requestJson(`${CIVITAI_API}/workflows`, {
+      method: 'POST', headers: this.headers(settings), body: JSON.stringify(body), signal,
+    }, 'Civitai');
+    if (!workflow?.id) throw new ProviderError('Civitai accepted the request but sent back no job ID.');
+    return { workflowId: workflow.id, modelName: model.air ? model.label : 'Civitai model' };
+  },
+
+  async wait(ticket, settings, onStatus, signal) {
+    const headers = this.headers(settings);
+    const url = `${CIVITAI_API}/workflows/${encodeURIComponent(ticket.workflowId)}`;
+
+    const workflow = await pollUntil(async () => {
+      const wf = await requestJson(url, { headers, signal }, 'Civitai');
+      const step = wf?.steps?.[0] ?? {};
+      switch (wf?.status) {
+        case 'unassigned':
+        case 'scheduled': {
+          const ahead = step.queuePosition?.precedingJobs;
+          onStatus('queue', ahead > 0 ? `Waiting for a GPU: ${ahead} ahead of you` : 'A GPU is being assigned…');
+          return null;
+        }
+        case 'preparing':
+          onStatus('queue', 'Civitai is loading the model onto a GPU…');
+          return null;
+        case 'processing': {
+          const pct = step.estimatedProgressRate != null ? ` (${Math.round(step.estimatedProgressRate * 100)}%)` : '';
+          onStatus('running', `The GPU is generating your image${pct}…`);
+          return null;
+        }
+        case 'succeeded':
+          return wf;
+        case 'failed':
+        case 'expired':
+        case 'canceled':
+          throw new ProviderError(`Civitai job ${wf.status}. Unused Buzz is normally refunded.`);
+        default:
+          throw new ProviderError(`Civitai sent an unexpected status: ${wf?.status}`);
+      }
+    }, signal, troubleReporter(onStatus, 'running'));
+
+    const image = workflow.steps?.[0]?.output?.images?.[0];
+    if (!image) throw new ProviderError('Civitai finished but returned no image.');
+    if (image.blockedReason) {
+      throw new ProviderError(`Civitai withheld this image (${image.blockedReason}). If it was flagged as mature, the safety filter in Settings is on.`);
+    }
+    if (!image.url) throw new ProviderError('Civitai finished, but the image isn\'t ready to download yet. Try again shortly.', { retryable: true });
+    return { imageUrl: image.url, seed: workflow.steps[0].input?.seed, model: ticket.modelName };
+  },
+
+  /** Cancels the workflow; Civitai refunds Buzz for work that hadn't started. */
+  cancel(ticket, settings) {
+    try {
+      fetch(`${CIVITAI_API}/workflows/${encodeURIComponent(ticket.workflowId)}`, {
+        method: 'PUT', headers: this.headers(settings), body: JSON.stringify({ status: 'canceled' }),
+      }).catch(() => {});
     } catch { /* no key: nothing to cancel with */ }
   },
 };
@@ -578,6 +647,7 @@ const DemoProvider = {
 
 /** All providers, keyed by id. app.js reads from here. */
 const PROVIDERS = {
+  civitai: CivitaiProvider,
   fal: FalProvider,
   runpod: RunPodProvider,
   demo: DemoProvider,

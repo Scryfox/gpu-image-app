@@ -11,12 +11,13 @@
 const SETTINGS_KEY = 'gpuimg.settings.v1';
 
 const DEFAULT_SETTINGS = {
-  provider: 'fal',
+  provider: 'civitai',
+  civitaiKey: '',
+  civitaiModel: 'lox-furry-land-v5',
+  civitaiCustomModel: '', // model page link or AIR id, for "Other Civitai model"
   falKey: '',
-  falModel: 'lox-furry-land-v5',
-  falCustomModel: '',  // Hugging Face ID or download link, for the "Custom checkpoint" model
-  civitaiKey: '',      // needed to download models hosted on Civitai
-  safetyFilter: true,  // ask the provider to block explicit images
+  falModel: 'fal-ai/flux/schnell',
+  safetyFilter: true,     // ask the provider to block explicit images
   runpodKey: '',
   runpodEndpoint: RUNPOD_DEFAULT_ENDPOINT,
   runpodTemplate: RUNPOD_DEFAULT_TEMPLATE,
@@ -25,10 +26,27 @@ const DEFAULT_SETTINGS = {
 function loadSettings() {
   try {
     const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}');
-    return { ...DEFAULT_SETTINGS, ...saved };
+    return migrateSettings({ ...DEFAULT_SETTINGS, ...saved });
   } catch {
     return { ...DEFAULT_SETTINGS };
   }
+}
+
+/**
+ * Earlier versions ran the furry models on fal.ai, which retired that endpoint.
+ * Anyone who had one of them chosen is moved to the same kind of model on Civitai.
+ */
+function migrateSettings(loaded) {
+  const furryOnFal = { 'lox-furry-land-v5': 'lox-furry-land-v5', 'nova-furry-xl-v12': 'nova-furry-xl-v18' };
+  if (!FAL_MODELS.some(m => m.id === loaded.falModel)) {
+    if (loaded.provider === 'fal') {
+      loaded.provider = 'civitai';
+      loaded.civitaiModel = furryOnFal[loaded.falModel] ?? DEFAULT_SETTINGS.civitaiModel;
+    }
+    loaded.falModel = DEFAULT_SETTINGS.falModel;
+  }
+  delete loaded.falCustomModel;
+  return loaded;
 }
 
 function saveSettings(settings) {
@@ -130,9 +148,10 @@ const el = {
   sProvider: $('sProvider'),
   sFalKey: $('sFalKey'),
   sFalModel: $('sFalModel'),
-  sFalCustom: $('sFalCustom'),
-  sFalCustomRow: $('sFalCustomRow'),
   sCivitaiKey: $('sCivitaiKey'),
+  sCivitaiModel: $('sCivitaiModel'),
+  sCivitaiCustom: $('sCivitaiCustom'),
+  sCivitaiCustomRow: $('sCivitaiCustomRow'),
   sSafety: $('sSafety'),
   sRunpodKey: $('sRunpodKey'),
   sRunpodEndpoint: $('sRunpodEndpoint'),
@@ -571,8 +590,9 @@ function openSettings() {
   el.sProvider.value = settings.provider;
   el.sFalKey.value = settings.falKey;
   el.sFalModel.value = falModelFor(settings).id;
-  el.sFalCustom.value = settings.falCustomModel;
   el.sCivitaiKey.value = settings.civitaiKey;
+  el.sCivitaiModel.value = civitaiModelFor(settings).id;
+  el.sCivitaiCustom.value = settings.civitaiCustomModel;
   el.sSafety.checked = settings.safetyFilter !== false;
   showCustomModelField();
   el.sRunpodKey.value = settings.runpodKey;
@@ -596,8 +616,9 @@ function saveSettingsFromDialog(event) {
     provider: el.sProvider.value,
     falKey: el.sFalKey.value.trim(),
     falModel: el.sFalModel.value,
-    falCustomModel: el.sFalCustom.value.trim(),
     civitaiKey: el.sCivitaiKey.value.trim(),
+    civitaiModel: el.sCivitaiModel.value,
+    civitaiCustomModel: el.sCivitaiCustom.value.trim(),
     safetyFilter: el.sSafety.checked,
     runpodKey: el.sRunpodKey.value.trim(),
     runpodEndpoint: el.sRunpodEndpoint.value.trim(),
@@ -611,12 +632,13 @@ function saveSettingsFromDialog(event) {
 
 /** The custom-checkpoint link field only matters when that model is chosen. */
 function showCustomModelField() {
-  el.sFalCustomRow.hidden = el.sFalModel.value !== 'custom-checkpoint';
+  el.sCivitaiCustomRow.hidden = el.sCivitaiModel.value !== 'custom';
 }
 
-/** Fills the fal model list from providers.js so there is one source of truth. */
+/** Fills the model lists from providers.js so there is one source of truth. */
 function populateModelList() {
   el.sFalModel.replaceChildren(...FAL_MODELS.map(model => new Option(model.label, model.id)));
+  el.sCivitaiModel.replaceChildren(...CIVITAI_MODELS.map(model => new Option(model.label, model.id)));
 }
 
 /* ------------------------------------------------------------------ */
@@ -647,7 +669,7 @@ function bindEvents() {
   el.closeSettings.addEventListener('click', () => el.dialog.close());
   el.settingsForm.addEventListener('submit', saveSettingsFromDialog);
   el.sProvider.addEventListener('change', () => showProviderFields(el.sProvider.value));
-  el.sFalModel.addEventListener('change', showCustomModelField);
+  el.sCivitaiModel.addEventListener('change', showCustomModelField);
   el.sRunpodTemplate.addEventListener('input', () => el.sRunpodTemplate.setCustomValidity(''));
   el.resetTemplate.addEventListener('click', () => { el.sRunpodTemplate.value = RUNPOD_DEFAULT_TEMPLATE; });
   el.clearHistory.addEventListener('click', async () => {

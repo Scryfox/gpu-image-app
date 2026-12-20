@@ -1,0 +1,67 @@
+# GPU Image
+
+A phone-friendly web app that rents a cloud GPU, generates an image from your prompt,
+downloads it to your phone and shows it. It can be installed to your home screen like an app.
+
+## How it works
+
+1. **Starting a GPU.** The app sends your prompt to a serverless GPU provider. The provider
+   assigns a GPU, or boots one if none is warm.
+2. **Generating.** The app checks the job's status every 1–3 seconds and shows progress.
+   Cancel stops the job at the provider.
+3. **Downloading.** The finished image is downloaded and stored on the phone (IndexedDB), so
+   it stays in History even after the provider's link expires.
+4. **Displaying.** The image is shown full width. **Save to phone** opens the share sheet
+   ("Save Image" on iPhone, save to Photos/Files on Android).
+
+No GPU is left running between images: you pay per image or per second of GPU time.
+
+## Providers
+
+| Provider | What you need | Cost (roughly) |
+|---|---|---|
+| **fal.ai** (default) | API key from https://fal.ai/dashboard/keys | FLUX schnell is about $0.003 per megapixel |
+| **RunPod Serverless** | API key + an endpoint ID (a public one, or one you deployed) | Per second of GPU time |
+| **Demo** | Nothing | Free. Draws a placeholder locally, so you can try the app |
+
+For RunPod, the JSON sent to the worker is editable in Settings, because each worker expects
+different input. The app finds the image in the worker's output whether it's a URL or base64.
+
+## Put it on your phone
+
+The app is plain static files, so any static host works. The easiest free option is GitHub Pages:
+
+1. Create a GitHub repository and upload every file in this folder.
+2. In the repository, open **Settings → Pages**, set **Source** to "Deploy from a branch",
+   choose `main` and `/ (root)`, then save.
+3. After a minute, open `https://<your-username>.github.io/<repo-name>/` on your phone.
+4. Add it to your home screen: **iPhone** Safari → Share → *Add to Home Screen*.
+   **Android** Chrome → ⋮ menu → *Install app*.
+5. Open Settings (gear icon), paste your API key, save, and generate.
+
+It must be served over **https** for installing and offline start to work. To try it on a
+computer first, run `python3 -m http.server 8000` in this folder and open http://localhost:8000.
+
+## Security note
+
+Your API key is stored only in the browser on your phone (localStorage) and is sent only to
+the provider you chose. It is never written into the app's files, so the hosted site is safe
+to share: each person who opens it enters their own key. Anyone who can unlock your phone
+could read the key from Settings. If a key leaks, revoke it in the provider's dashboard,
+and set a spending limit at the provider to be safe.
+
+## Files
+
+| File | Purpose |
+|---|---|
+| `index.html` | Page layout and styles |
+| `app.js` | Screen logic: settings, the generate flow, progress, saving, history |
+| `providers.js` | All network code for fal.ai, RunPod and Demo, behind one shared interface |
+| `sw.js` | Service worker: offline start and home-screen install (caches only the app's own files) |
+| `manifest.webmanifest`, `icon*.png`, `icon.svg` | Home-screen name and icons |
+
+**Adding a provider:** add an object with `id`, `label`, `describe()`, `defaultSteps()` and
+`generate()` to `providers.js`, register it in `PROVIDERS`, and add an `<option>` plus its
+settings fields (marked `data-provider="<id>"`) in `index.html`.
+
+**After changing files:** bump `CACHE_NAME` in `sw.js` so installed copies pick up the change.

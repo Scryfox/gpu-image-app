@@ -1,0 +1,534 @@
+/*
+ * app.js — the screen: settings, the Generate flow, progress, saving and history.
+ * All provider-specific network code lives in providers.js.
+ */
+'use strict';
+
+/* ------------------------------------------------------------------ */
+/* Settings (kept in this browser's localStorage only)                 */
+/* ------------------------------------------------------------------ */
+
+const SETTINGS_KEY = 'gpuimg.settings.v1';
+
+const DEFAULT_SETTINGS = {
+  provider: 'fal',
+  falKey: '',
+  falModel: 'fal-ai/flux/schnell',
+  runpodKey: '',
+  runpodEndpoint: RUNPOD_DEFAULT_ENDPOINT,
+  runpodTemplate: RUNPOD_DEFAULT_TEMPLATE,
+};
+
+function loadSettings() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}');
+    return { ...DEFAULT_SETTINGS, ...saved };
+  } catch {
+    return { ...DEFAULT_SETTINGS };
+  }
+}
+
+function saveSettings(settings) {
+  try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch { /* private mode: keep in memory */ }
+}
+
+/* ------------------------------------------------------------------ */
+/* History: generated images kept on the phone in IndexedDB.           */
+/* Falls back to memory (lost on reload) if IndexedDB is unavailable.  */
+/* ------------------------------------------------------------------ */
+
+const History = {
+  db: null,
+  memory: [],
+
+  async open() {
+    try {
+      this.db = await new Promise((resolve, reject) => {
+        const request = indexedDB.open('gpuimg', 1);
+        request.onupgradeneeded = () => request.result.createObjectStore('images', { keyPath: 'id' });
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+    } catch {
+      this.db = null;
+    }
+  },
+
+  /** Runs one request against the "images" store and resolves with its result. */
+  run(mode, action) {
+    return new Promise((resolve, reject) => {
+      const store = this.db.transaction('images', mode).objectStore('images');
+      const request = action(store);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+  },
+
+  async add(item) {
+    if (!this.db) { this.memory.unshift(item); return; }
+    await this.run('readwrite', store => store.put(item));
+  },
+
+  async remove(id) {
+    if (!this.db) { this.memory = this.memory.filter(i => i.id !== id); return; }
+    await this.run('readwrite', store => store.delete(id));
+  },
+
+  async clear() {
+    if (!this.db) { this.memory = []; return; }
+    await this.run('readwrite', store => store.clear());
+  },
+
+  /** Newest first. */
+  async all() {
+    const items = this.db ? await this.run('readonly', store => store.getAll()) : [...this.memory];
+    return items.sort((a, b) => b.createdAt - a.createdAt);
+  },
+};
+
+/* ------------------------------------------------------------------ */
+/* Page elements                                                       */
+/* ------------------------------------------------------------------ */
+
+const $ = id => document.getElementById(id);
+const el = {
+  form: $('genForm'),
+  prompt: $('prompt'),
+  steps: $('steps'),
+  seed: $('seed'),
+  generate: $('generateBtn'),
+  providerLine: $('providerLine'),
+  error: $('error'),
+  stage: $('stage'),
+  placeholder: $('placeholder'),
+  image: $('resultImage'),
+  progress: $('progress'),
+  progressMessage: $('progressMessage'),
+  elapsed: $('elapsed'),
+  cancel: $('cancelBtn'),
+  steps_: document.querySelectorAll('#progressSteps li'),
+  actions: $('resultActions'),
+  caption: $('resultCaption'),
+  save: $('saveBtn'),
+  reuse: $('reuseBtn'),
+  remove: $('deleteBtn'),
+  note: $('resultNote'),
+  historyGrid: $('historyGrid'),
+  historyEmpty: $('historyEmpty'),
+  // Settings dialog
+  settingsBtn: $('settingsBtn'),
+  dialog: $('settingsDialog'),
+  settingsForm: $('settingsForm'),
+  sProvider: $('sProvider'),
+  sFalKey: $('sFalKey'),
+  sFalModel: $('sFalModel'),
+  sRunpodKey: $('sRunpodKey'),
+  sRunpodEndpoint: $('sRunpodEndpoint'),
+  sRunpodTemplate: $('sRunpodTemplate'),
+  resetTemplate: $('resetTemplateBtn'),
+  clearHistory: $('clearHistoryBtn'),
+  closeSettings: $('closeSettingsBtn'),
+};
+
+/* ------------------------------------------------------------------ */
+/* State                                                               */
+/* ------------------------------------------------------------------ */
+
+let settings = loadSettings();
+let currentItem = null;      // the history item shown in the big preview
+let currentObjectUrl = null; // blob: URL for that preview, revoked when replaced
+let activeRun = null;        // { controller, timer, wakeLock } while generating
+const thumbUrls = new Map(); // history item id -> blob: URL for its thumbnail
+
+/* ------------------------------------------------------------------ */
+/* Generate: request GPU -> generate -> download -> display            */
+/* ------------------------------------------------------------------ */
+
+/** Order of the progress steps shown on screen. */
+const STAGES = ['queue', 'running', 'download', 'done'];
+
+function setStage(stage, message) {
+  const index = STAGES.indexOf(stage);
+  el.steps_.forEach((li, i) => {
+    li.classList.toggle('done', i < index || stage === 'done');
+    li.classList.toggle('active', i === index && stage !== 'done');
+  });
+  if (message) el.progressMessage.textContent = message;
+}
+
+function selectedSize() {
+  const checked = document.querySelector('input[name="size"]:checked');
+  const [width, height] = checked.value.split('x').map(Number);
+  return { width, height };
+}
+
+async function startGeneration() {
+  const prompt = el.prompt.value.trim();
+  if (!prompt) {
+    showError('Type a description of the image first.');
+    el.prompt.focus();
+    return;
+  }
+  const provider = PROVIDERS[settings.provider];
+  const { width, height } = selectedSize();
+  // Always choose a seed here, so the same image can be made again later.
+  const seedInput = parseInt(el.seed.value, 10);
+  const job = {
+    prompt,
+    width,
+    height,
+    steps: parseInt(el.steps.value, 10) || provider.defaultSteps(settings),
+    seed: Number.isFinite(seedInput) ? seedInput : Math.floor(Math.random() * 2 ** 31),
+  };
+
+  hideError();
+  const controller = new AbortController();
+  const startedAt = Date.now();
+  activeRun = {
+    controller,
+    timer: setInterval(() => { el.elapsed.textContent = `${Math.round((Date.now() - startedAt) / 1000)}s`; }, 500),
+    wakeLock: await requestWakeLock(),
+  };
+  setBusy(true);
+  setStage('queue', 'Starting…');
+  el.elapsed.textContent = '0s';
+
+  try {
+    // Steps 1 and 2: the provider starts a GPU and generates the image.
+    const result = await provider.generate(job, settings, (stage, message) => setStage(stage, message), controller.signal);
+
+    // Step 3: download the image onto the phone.
+    setStage('download', 'Downloading the image to your phone…');
+    const downloaded = await downloadImage(result, controller.signal);
+
+    // Step 4: keep it in history and show it.
+    const item = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      createdAt: Date.now(),
+      prompt,
+      provider: provider.label,
+      model: result.model,
+      width,
+      height,
+      steps: job.steps,
+      seed: result.seed ?? job.seed,
+      seconds: Math.round((Date.now() - startedAt) / 1000),
+      blob: downloaded.blob,           // null if only a link could be kept
+      remoteUrl: downloaded.remoteUrl, // the provider's link, when there is one
+    };
+    await History.add(item);
+    setStage('done', 'Done');
+    showItem(item);
+    await renderHistory();
+  } catch (err) {
+    if (err.name === 'AbortError') {
+      showError('Cancelled. The provider was asked to stop the job.');
+    } else {
+      console.error(err);
+      showError(err instanceof ProviderError ? err.message : `Something went wrong: ${err.message}`);
+    }
+  } finally {
+    clearInterval(activeRun.timer);
+    activeRun.wakeLock?.release().catch(() => {});
+    activeRun = null;
+    setBusy(false);
+  }
+}
+
+/**
+ * Turns the provider's result into a Blob saved on the phone.
+ * If the image host doesn't allow the download (no CORS), keep its link and display that instead.
+ */
+async function downloadImage(result, signal) {
+  if (result.imageBlob) return { blob: result.imageBlob, remoteUrl: null };
+
+  const url = result.imageUrl;
+  const remoteUrl = url.startsWith('data:') ? null : url;
+  try {
+    const response = await fetch(url, { signal });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const blob = await response.blob();
+    if (blob.size === 0) throw new Error('empty file');
+    return { blob, remoteUrl };
+  } catch (err) {
+    if (err.name === 'AbortError') throw err;
+    console.warn('Could not download a copy of the image; showing the link instead.', err);
+    return { blob: null, remoteUrl: url };
+  }
+}
+
+function cancelGeneration() {
+  activeRun?.controller.abort();
+}
+
+/** Keeps the screen on while a GPU job runs, where the browser supports it. */
+async function requestWakeLock() {
+  try { return await navigator.wakeLock?.request('screen'); } catch { return null; }
+}
+
+/* ------------------------------------------------------------------ */
+/* Showing results                                                     */
+/* ------------------------------------------------------------------ */
+
+function setBusy(busy) {
+  el.generate.disabled = busy;
+  el.generate.textContent = busy ? 'Generating…' : 'Generate';
+  el.progress.hidden = !busy;
+  el.stage.classList.toggle('busy', busy);
+  if (busy) el.stage.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
+function showError(message) {
+  el.error.textContent = message;
+  el.error.hidden = false;
+}
+
+function hideError() {
+  el.error.hidden = true;
+}
+
+/** Puts a history item in the big preview, with its Save / Reuse / Delete buttons. */
+function showItem(item) {
+  currentItem = item;
+  if (currentObjectUrl) URL.revokeObjectURL(currentObjectUrl);
+  currentObjectUrl = item.blob ? URL.createObjectURL(item.blob) : null;
+
+  el.image.src = currentObjectUrl ?? item.remoteUrl;
+  el.image.alt = item.prompt;
+  el.image.hidden = false;
+  el.placeholder.hidden = true;
+  el.stage.style.aspectRatio = `${item.width} / ${item.height}`;
+
+  el.caption.textContent = item.prompt;
+  el.note.textContent = [
+    item.provider,
+    item.model,
+    `${item.width}×${item.height}`,
+    `seed ${item.seed}`,
+    item.seconds != null ? `${item.seconds}s` : null,
+  ].filter(Boolean).join(' · ');
+  if (!item.blob) el.note.textContent += ' · stored as a link only (it may expire)';
+  el.actions.hidden = false;
+}
+
+function clearPreview() {
+  currentItem = null;
+  if (currentObjectUrl) URL.revokeObjectURL(currentObjectUrl);
+  currentObjectUrl = null;
+  el.image.hidden = true;
+  el.image.removeAttribute('src');
+  el.placeholder.hidden = false;
+  el.stage.style.aspectRatio = '';
+  el.actions.hidden = true;
+}
+
+/**
+ * Saves the image to the phone. On phones the share sheet is the reliable way
+ * ("Save Image" on iPhone, "Save to device"/Photos on Android); elsewhere it downloads.
+ */
+async function saveCurrent() {
+  const item = currentItem;
+  if (!item) return;
+  if (!item.blob) { window.open(item.remoteUrl, '_blank', 'noopener'); return; }
+
+  const extension = (item.blob.type.split('/')[1] || 'png').replace('jpeg', 'jpg');
+  const name = `${item.prompt.slice(0, 40).replace(/[^\w]+/g, '-').replace(/^-|-$/g, '') || 'image'}-${item.seed}.${extension}`;
+  const file = new File([item.blob], name, { type: item.blob.type || 'image/png' });
+
+  if (navigator.canShare?.({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file] });
+      return;
+    } catch (err) {
+      if (err.name === 'AbortError') return; // the user closed the share sheet
+    }
+  }
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(file);
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+}
+
+function reuseCurrent() {
+  if (!currentItem) return;
+  el.prompt.value = currentItem.prompt;
+  el.seed.value = currentItem.seed;
+  const size = document.querySelector(`input[name="size"][value="${currentItem.width}x${currentItem.height}"]`);
+  if (size) size.checked = true;
+  el.prompt.focus();
+}
+
+async function deleteCurrent() {
+  if (!currentItem) return;
+  await History.remove(currentItem.id);
+  clearPreview();
+  await renderHistory();
+}
+
+/* ------------------------------------------------------------------ */
+/* History grid                                                        */
+/* ------------------------------------------------------------------ */
+
+let historyItems = [];
+
+async function renderHistory() {
+  historyItems = await History.all();
+  // Free thumbnails of deleted items.
+  for (const [id, url] of thumbUrls) {
+    if (!historyItems.some(i => i.id === id)) { URL.revokeObjectURL(url); thumbUrls.delete(id); }
+  }
+  el.historyEmpty.hidden = historyItems.length > 0;
+  el.historyGrid.replaceChildren(...historyItems.map(item => {
+    if (!thumbUrls.has(item.id) && item.blob) thumbUrls.set(item.id, URL.createObjectURL(item.blob));
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'thumb';
+    button.dataset.id = item.id;
+    button.setAttribute('aria-label', `Show: ${item.prompt}`);
+    const img = document.createElement('img');
+    img.src = thumbUrls.get(item.id) ?? item.remoteUrl;
+    img.alt = '';
+    img.loading = 'lazy';
+    button.append(img);
+    return button;
+  }));
+}
+
+/* ------------------------------------------------------------------ */
+/* Settings dialog                                                     */
+/* ------------------------------------------------------------------ */
+
+function updateProviderLine() {
+  const provider = PROVIDERS[settings.provider];
+  el.providerLine.textContent = `Using ${provider.describe(settings)}`;
+  el.steps.placeholder = String(provider.defaultSteps(settings));
+}
+
+function showProviderFields(providerId) {
+  document.querySelectorAll('[data-provider]').forEach(section => {
+    section.hidden = section.dataset.provider !== providerId;
+  });
+}
+
+function openSettings() {
+  el.sProvider.value = settings.provider;
+  el.sFalKey.value = settings.falKey;
+  el.sFalModel.value = settings.falModel;
+  el.sRunpodKey.value = settings.runpodKey;
+  el.sRunpodEndpoint.value = settings.runpodEndpoint;
+  el.sRunpodTemplate.value = settings.runpodTemplate;
+  showProviderFields(settings.provider);
+  el.dialog.showModal();
+}
+
+function saveSettingsFromDialog(event) {
+  event.preventDefault();
+  const template = el.sRunpodTemplate.value.trim() || RUNPOD_DEFAULT_TEMPLATE;
+  if (el.sProvider.value === 'runpod') {
+    try { JSON.parse(template); } catch {
+      el.sRunpodTemplate.setCustomValidity('This must be valid JSON.');
+      el.sRunpodTemplate.reportValidity();
+      return;
+    }
+  }
+  settings = {
+    provider: el.sProvider.value,
+    falKey: el.sFalKey.value.trim(),
+    falModel: el.sFalModel.value,
+    runpodKey: el.sRunpodKey.value.trim(),
+    runpodEndpoint: el.sRunpodEndpoint.value.trim(),
+    runpodTemplate: template,
+  };
+  saveSettings(settings);
+  updateProviderLine();
+  el.dialog.close();
+  hideError();
+}
+
+/** Fills the fal model list from providers.js so there is one source of truth. */
+function populateModelList() {
+  el.sFalModel.replaceChildren(...FAL_MODELS.map(model => new Option(model.label, model.id)));
+}
+
+/* ------------------------------------------------------------------ */
+/* Wiring                                                              */
+/* ------------------------------------------------------------------ */
+
+function bindEvents() {
+  // Size the preview to the real image, in case the provider returned a different shape.
+  el.image.addEventListener('load', () => {
+    if (el.image.naturalWidth) el.stage.style.aspectRatio = `${el.image.naturalWidth} / ${el.image.naturalHeight}`;
+  });
+
+  el.form.addEventListener('submit', event => { event.preventDefault(); startGeneration(); });
+  el.cancel.addEventListener('click', cancelGeneration);
+  el.save.addEventListener('click', saveCurrent);
+  el.reuse.addEventListener('click', reuseCurrent);
+  el.remove.addEventListener('click', deleteCurrent);
+
+  el.historyGrid.addEventListener('click', event => {
+    const button = event.target.closest('.thumb');
+    const item = button && historyItems.find(i => i.id === button.dataset.id);
+    if (!item) return;
+    showItem(item);
+    el.stage.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+
+  el.settingsBtn.addEventListener('click', openSettings);
+  el.closeSettings.addEventListener('click', () => el.dialog.close());
+  el.settingsForm.addEventListener('submit', saveSettingsFromDialog);
+  el.sProvider.addEventListener('change', () => showProviderFields(el.sProvider.value));
+  el.sRunpodTemplate.addEventListener('input', () => el.sRunpodTemplate.setCustomValidity(''));
+  el.resetTemplate.addEventListener('click', () => { el.sRunpodTemplate.value = RUNPOD_DEFAULT_TEMPLATE; });
+  el.clearHistory.addEventListener('click', async () => {
+    if (!el.clearHistory.dataset.armed) {
+      // Two taps to confirm, since native confirm() dialogs are clumsy on phones.
+      el.clearHistory.dataset.armed = '1';
+      el.clearHistory.textContent = 'Tap again to delete all images';
+      setTimeout(() => { delete el.clearHistory.dataset.armed; el.clearHistory.textContent = 'Clear image history'; }, 4000);
+      return;
+    }
+    await History.clear();
+    clearPreview();
+    await renderHistory();
+    delete el.clearHistory.dataset.armed;
+    el.clearHistory.textContent = 'History cleared';
+  });
+
+  // Show/hide buttons for the API key fields.
+  document.querySelectorAll('[data-reveal]').forEach(button => {
+    button.addEventListener('click', () => {
+      const input = $(button.dataset.reveal);
+      const show = input.type === 'password';
+      input.type = show ? 'text' : 'password';
+      button.textContent = show ? 'Hide' : 'Show';
+    });
+  });
+
+  // Ctrl/Cmd+Enter in the prompt starts a generation (handy on tablets with keyboards).
+  el.prompt.addEventListener('keydown', event => {
+    if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) el.form.requestSubmit();
+  });
+}
+
+async function init() {
+  populateModelList();
+  bindEvents();
+  updateProviderLine();
+  await History.open();
+  await renderHistory();
+  if (historyItems[0]) showItem(historyItems[0]);
+
+  // First visit without a key: open Settings so the user knows where to start.
+  let firstVisit = true;
+  try { firstVisit = !localStorage.getItem(SETTINGS_KEY); } catch { /* storage blocked */ }
+  if (firstVisit) openSettings();
+
+  // Offline support + "Add to Home Screen" install. Service workers need https (or localhost).
+  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+    navigator.serviceWorker.register('sw.js').catch(err => console.warn('Service worker not registered', err));
+  }
+}
+
+init();

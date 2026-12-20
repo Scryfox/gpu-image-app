@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- App icon: a picture frame with a spark, on the app's dark background -->
+  <rect width="512" height="512" fill="#14110f"/>
+  <rect x="96" y="96" width="320" height="320" rx="48" fill="none" stroke="#ff6b3d" stroke-width="28"/>
+  <path d="M120 372l92-104 64 72 44-48 72 80z" fill="#ff6b3d"/>
+  <path d="M330 150l12 30 30 12-30 12-12 30-12-30-30-12 30-12z" fill="#f4efe9"/>
+</svg>

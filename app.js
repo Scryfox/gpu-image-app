@@ -509,6 +509,37 @@ async function saveCurrent() {
   setTimeout(() => URL.revokeObjectURL(link.href), 10000);
 }
 
+/* ------------------------------------------------------------------ */
+/* Form contents, for saved prompts (see saved-prompts.js)             */
+/* ------------------------------------------------------------------ */
+
+/** The parts of the form a saved prompt keeps. */
+function readPromptForm() {
+  const { width, height } = selectedSize();
+  const steps = parseInt(el.steps.value, 10);
+  const guidance = parseFloat(el.guidance.value);
+  return {
+    prompt: el.prompt.value.trim(),
+    negativePrompt: el.negative.value.trim(),
+    width,
+    height,
+    steps: Number.isFinite(steps) ? steps : null,
+    guidance: Number.isFinite(guidance) ? guidance : null,
+  };
+}
+
+/** Puts a saved prompt back into the form. The seed is cleared so each use makes a new image. */
+function fillPromptForm(entry) {
+  el.prompt.value = entry.prompt;
+  el.negative.value = entry.negativePrompt ?? '';
+  el.steps.value = entry.steps ?? '';
+  el.guidance.value = entry.guidance ?? '';
+  el.seed.value = '';
+  const size = document.querySelector(`input[name="size"][value="${entry.width}x${entry.height}"]`);
+  if (size) size.checked = true;
+  el.prompt.focus();
+}
+
 function reuseCurrent() {
   if (!currentItem) return;
   el.prompt.value = currentItem.prompt;
@@ -706,6 +737,7 @@ function bindEvents() {
 async function init() {
   populateModelList();
   bindEvents();
+  initSavedPrompts({ readForm: readPromptForm, fillForm: fillPromptForm });
   updateProviderLine();
   await History.open();
   await renderHistory();

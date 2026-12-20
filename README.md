@@ -22,6 +22,12 @@ either: the app keeps retrying, and the image arrives when you're back. Civitai 
 results for a long time; RunPod keeps them for about 30 minutes after a job finishes, so
 reopen within that window. Saved jobs older than a day are forgotten.
 
+**Saved prompts.** Tap **Save prompt** under the description to keep it, with its shape,
+negative prompt, steps and CFG. Open **Saved prompts** and tap one to load it. Saving with
+an existing name replaces that prompt. Saved prompts live in this browser only, so use
+**Export backup** (share sheet → Save to Files) before clearing Safari's website data, and
+**Import backup** to restore them, also on another device.
+
 No GPU is left running between images: you pay per image or per second of GPU time.
 
 ## Providers
@@ -89,6 +95,7 @@ and set a spending limit at the provider to be safe.
 | `index.html` | Page layout and styles |
 | `app.js` | Screen logic: settings, the generate flow, progress, saving, history |
 | `providers.js` | All network code for Civitai, fal.ai, RunPod and Demo, behind one shared interface |
+| `saved-prompts.js` | Saved prompts: storage, the list, and backup export/import |
 | `sw.js` | Service worker: offline start and home-screen install (caches only the app's own files) |
 | `manifest.webmanifest`, `icon*.png`, `icon.svg` | Home-screen name and icons |
 

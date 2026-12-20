@@ -127,6 +127,24 @@
 
   details { border: 1px solid var(--line); border-radius: 12px; padding: 0 14px; }
   summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; font-weight: 600; }
+  /* ---------- Saved prompts ---------- */
+  .prompt-tools { display: flex; gap: 8px; flex-wrap: wrap; margin-top: -4px; }
+  .save-row, .saved-panel {
+    display: grid; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel);
+  }
+  .saved-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; max-height: 50vh; overflow-y: auto; }
+  .saved-list li { display: flex; gap: 8px; align-items: stretch; }
+  .saved-use {
+    flex: 1; display: grid; gap: 2px; text-align: start; padding: 10px 12px; min-height: 44px; cursor: pointer;
+    border: 1px solid var(--line); border-radius: 10px; background: var(--bg);
+  }
+  .saved-use span { color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .saved-del { align-self: center; }
+  .file-btn { display: inline-flex; align-items: center; position: relative; }
+  .file-btn input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+  .file-btn:focus-within { outline: 3px solid var(--accent); outline-offset: 2px; }
+  .status { margin: 0; color: var(--muted); font-size: 14px; }
+  .status.bad { color: var(--danger); }
   .two-col .wide { grid-column: 1 / -1; }
   .check { display: flex; align-items: center; gap: 10px; min-height: 44px; font-weight: 600; }
   .check input { width: 22px; height: 22px; accent-color: var(--accent); flex: none; }
@@ -217,6 +235,32 @@
   <form id="genForm" novalidate>
     <label for="prompt">Describe the image</label>
     <textarea id="prompt" rows="3" placeholder="fox, anthro, explorer outfit, jungle ruins, sunbeams" enterkeyhint="go"></textarea>
+
+    <!-- Saved prompts (logic in saved-prompts.js) -->
+    <div class="prompt-tools">
+      <button class="btn small" type="button" id="savePromptBtn">Save prompt</button>
+      <button class="btn small" type="button" id="showSavedBtn" aria-expanded="false" aria-controls="savedPanel">Saved prompts <span id="savedCount"></span></button>
+    </div>
+    <div class="save-row" id="saveRow" hidden>
+      <label for="saveName">Name for this prompt</label>
+      <div class="key-row">
+        <input id="saveName" type="text" maxlength="60" autocomplete="off" enterkeyhint="done">
+        <button class="btn primary" type="button" id="saveConfirmBtn">Save</button>
+        <button class="btn" type="button" id="saveCancelBtn">Cancel</button>
+      </div>
+      <p class="hint" id="saveHint"></p>
+    </div>
+    <section class="saved-panel" id="savedPanel" aria-label="Saved prompts" hidden>
+      <input type="search" id="savedFilter" placeholder="Search saved prompts" aria-label="Search saved prompts" hidden>
+      <ul class="saved-list" id="savedList"></ul>
+      <p class="hint" id="savedEmpty"></p>
+      <div class="actions">
+        <button class="btn small" type="button" id="exportPromptsBtn">Export backup</button>
+        <label class="btn small file-btn">Import backup<input type="file" id="importPromptsInput" accept="application/json,.json"></label>
+      </div>
+      <p class="hint">Saved prompts are kept in this browser only. Export a backup before clearing Safari's data.</p>
+    </section>
+    <p class="status" id="savedStatus" role="status" hidden></p>
 
     <fieldset class="chips">
       <legend>Shape</legend>
@@ -356,6 +400,7 @@
 </dialog>
 
 <script src="providers.js"></script>
+<script src="saved-prompts.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

@@ -24,6 +24,30 @@ No GPU is left running between images: you pay per image or per second of GPU ti
 | **RunPod Serverless** | API key + an endpoint ID (a public one, or one you deployed) | Per second of GPU time |
 | **Demo** | Nothing | Free. Draws a placeholder locally, so you can try the app |
 
+### Furry models (fal.ai)
+
+These run as Stable Diffusion XL checkpoints on fal.ai, which downloads the model onto its GPU.
+The first image from a model can take a few minutes while it downloads (about 7 GB); after
+that it's much faster.
+
+| Model | Where it comes from | Needs |
+|---|---|---|
+| **Lox's Furry Land V5** (default) | [Civitai, by DrLox](https://civitai.com/models/1977081) | fal.ai key + Civitai API key |
+| **Nova Furry XL v12** | [Hugging Face copy](https://huggingface.co/John6666/nova-furry-xl-il-v120-sdxl) of Crody's model | fal.ai key |
+| **NoobAI-XL 1.1** | [Hugging Face](https://huggingface.co/Laxhar/noobai-XL-1.1) | fal.ai key |
+| **Custom checkpoint** | Any SDXL Hugging Face ID or Civitai download link | fal.ai key (+ Civitai key for Civitai links) |
+
+- Each model comes with its author's recommended settings: Euler A sampler, 28 steps,
+  CFG 5.5, quality tags added to the front of your prompt, and a default negative prompt.
+  You can change all of these under **Advanced**.
+- Prompts work best as e621-style tags: `wolf, anthro, male, red scarf, snowy forest, night`.
+- **Civitai key:** create one at civitai.com → Account settings → API Keys. It is sent to
+  fal.ai inside the download link so their GPU can fetch the model.
+- **Safety filter** (Settings) is on by default and blocks explicit images. Turn it off to
+  allow them.
+- Respect each model's licence: Lox's Furry Land asks for credit to its author, and limits
+  commercial use.
+
 For RunPod, the JSON sent to the worker is editable in Settings, because each worker expects
 different input. The app finds the image in the worker's output whether it's a URL or base64.
 

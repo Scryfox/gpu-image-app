@@ -13,7 +13,10 @@ const SETTINGS_KEY = 'gpuimg.settings.v1';
 const DEFAULT_SETTINGS = {
   provider: 'fal',
   falKey: '',
-  falModel: 'fal-ai/flux/schnell',
+  falModel: 'lox-furry-land-v5',
+  falCustomModel: '',  // Hugging Face ID or download link, for the "Custom checkpoint" model
+  civitaiKey: '',      // needed to download models hosted on Civitai
+  safetyFilter: true,  // ask the provider to block explicit images
   runpodKey: '',
   runpodEndpoint: RUNPOD_DEFAULT_ENDPOINT,
   runpodTemplate: RUNPOD_DEFAULT_TEMPLATE,
@@ -96,6 +99,11 @@ const el = {
   prompt: $('prompt'),
   steps: $('steps'),
   seed: $('seed'),
+  negative: $('negative'),
+  guidance: $('guidance'),
+  useQualityTags: $('useQualityTags'),
+  qualityTagsText: $('qualityTagsText'),
+  checkpointOnly: document.querySelectorAll('[data-checkpoint-only]'),
   generate: $('generateBtn'),
   providerLine: $('providerLine'),
   error: $('error'),
@@ -122,6 +130,10 @@ const el = {
   sProvider: $('sProvider'),
   sFalKey: $('sFalKey'),
   sFalModel: $('sFalModel'),
+  sFalCustom: $('sFalCustom'),
+  sFalCustomRow: $('sFalCustomRow'),
+  sCivitaiKey: $('sCivitaiKey'),
+  sSafety: $('sSafety'),
   sRunpodKey: $('sRunpodKey'),
   sRunpodEndpoint: $('sRunpodEndpoint'),
   sRunpodTemplate: $('sRunpodTemplate'),
@@ -170,11 +182,18 @@ async function startGeneration() {
     return;
   }
   const provider = PROVIDERS[settings.provider];
+  const options = modelOptions();
   const { width, height } = selectedSize();
   // Always choose a seed here, so the same image can be made again later.
   const seedInput = parseInt(el.seed.value, 10);
+  const guidanceInput = parseFloat(el.guidance.value);
+  const negativePrompt = el.negative.value.trim() || options.negative;
+  const addTags = options.isCheckpoint && el.useQualityTags.checked && options.qualityTags;
   const job = {
-    prompt,
+    // Quality tags go first: that's where tag-trained models weigh them most.
+    prompt: addTags ? `${options.qualityTags}, ${prompt}` : prompt,
+    negativePrompt,
+    guidance: Number.isFinite(guidanceInput) ? guidanceInput : options.guidance,
     width,
     height,
     steps: parseInt(el.steps.value, 10) || provider.defaultSteps(settings),
@@ -211,6 +230,8 @@ async function startGeneration() {
       width,
       height,
       steps: job.steps,
+      negativePrompt: options.isCheckpoint ? el.negative.value.trim() : '',
+      guidance: options.isCheckpoint && el.guidance.value ? job.guidance : null,
       seed: result.seed ?? job.seed,
       seconds: Math.round((Date.now() - startedAt) / 1000),
       blob: downloaded.blob,           // null if only a link could be kept
@@ -354,6 +375,8 @@ function reuseCurrent() {
   if (!currentItem) return;
   el.prompt.value = currentItem.prompt;
   el.seed.value = currentItem.seed;
+  el.negative.value = currentItem.negativePrompt ?? '';
+  el.guidance.value = currentItem.guidance ?? '';
   const size = document.querySelector(`input[name="size"][value="${currentItem.width}x${currentItem.height}"]`);
   if (size) size.checked = true;
   el.prompt.focus();
@@ -399,10 +422,24 @@ async function renderHistory() {
 /* Settings dialog                                                     */
 /* ------------------------------------------------------------------ */
 
+/** What the chosen model supports. Only fal checkpoints have negative prompts, CFG and tags. */
+function modelOptions() {
+  const provider = PROVIDERS[settings.provider];
+  return provider.modelOptions?.(settings) ?? { isCheckpoint: false, guidance: null, negative: '', qualityTags: '' };
+}
+
+/** Refreshes the line under Generate and the Advanced fields for the chosen model. */
 function updateProviderLine() {
   const provider = PROVIDERS[settings.provider];
+  const options = modelOptions();
   el.providerLine.textContent = `Using ${provider.describe(settings)}`;
   el.steps.placeholder = String(provider.defaultSteps(settings));
+
+  el.checkpointOnly.forEach(row => { row.hidden = !options.isCheckpoint; });
+  el.guidance.placeholder = options.guidance != null ? String(options.guidance) : '';
+  el.negative.placeholder = options.negative ? `Default: ${options.negative}` : 'Things to keep out of the image';
+  el.qualityTagsText.textContent = options.qualityTags || 'This model has no quality tags set.';
+  el.useQualityTags.disabled = !options.qualityTags;
 }
 
 function showProviderFields(providerId) {
@@ -414,7 +451,11 @@ function showProviderFields(providerId) {
 function openSettings() {
   el.sProvider.value = settings.provider;
   el.sFalKey.value = settings.falKey;
-  el.sFalModel.value = settings.falModel;
+  el.sFalModel.value = falModelFor(settings).id;
+  el.sFalCustom.value = settings.falCustomModel;
+  el.sCivitaiKey.value = settings.civitaiKey;
+  el.sSafety.checked = settings.safetyFilter !== false;
+  showCustomModelField();
   el.sRunpodKey.value = settings.runpodKey;
   el.sRunpodEndpoint.value = settings.runpodEndpoint;
   el.sRunpodTemplate.value = settings.runpodTemplate;
@@ -436,6 +477,9 @@ function saveSettingsFromDialog(event) {
     provider: el.sProvider.value,
     falKey: el.sFalKey.value.trim(),
     falModel: el.sFalModel.value,
+    falCustomModel: el.sFalCustom.value.trim(),
+    civitaiKey: el.sCivitaiKey.value.trim(),
+    safetyFilter: el.sSafety.checked,
     runpodKey: el.sRunpodKey.value.trim(),
     runpodEndpoint: el.sRunpodEndpoint.value.trim(),
     runpodTemplate: template,
@@ -444,6 +488,11 @@ function saveSettingsFromDialog(event) {
   updateProviderLine();
   el.dialog.close();
   hideError();
+}
+
+/** The custom-checkpoint link field only matters when that model is chosen. */
+function showCustomModelField() {
+  el.sFalCustomRow.hidden = el.sFalModel.value !== 'custom-checkpoint';
 }
 
 /** Fills the fal model list from providers.js so there is one source of truth. */
@@ -479,6 +528,7 @@ function bindEvents() {
   el.closeSettings.addEventListener('click', () => el.dialog.close());
   el.settingsForm.addEventListener('submit', saveSettingsFromDialog);
   el.sProvider.addEventListener('change', () => showProviderFields(el.sProvider.value));
+  el.sFalModel.addEventListener('change', showCustomModelField);
   el.sRunpodTemplate.addEventListener('input', () => el.sRunpodTemplate.setCustomValidity(''));
   el.resetTemplate.addEventListener('click', () => { el.sRunpodTemplate.value = RUNPOD_DEFAULT_TEMPLATE; });
   el.clearHistory.addEventListener('click', async () => {

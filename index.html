@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>GPU Image</title>
-<meta name="description" content="Generate images on a cloud GPU from your phone.">
+<meta name="description" content="Generate images, including furry art, on a cloud GPU from your phone.">
 <meta name="theme-color" content="#14110f">
 <!-- Home-screen app settings (Android + iPhone) -->
 <link rel="manifest" href="manifest.webmanifest">
@@ -127,6 +127,10 @@
 
   details { border: 1px solid var(--line); border-radius: 12px; padding: 0 14px; }
   summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; font-weight: 600; }
+  .two-col .wide { grid-column: 1 / -1; }
+  .check { display: flex; align-items: center; gap: 10px; min-height: 44px; font-weight: 600; }
+  .check input { width: 22px; height: 22px; accent-color: var(--accent); flex: none; }
+  .tag-tip { margin: 0 0 14px; }
   .two-col { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; padding-bottom: 14px; }
   .field { display: grid; gap: 6px; }
   .hint { color: var(--muted); font-size: 13px; margin: 0; font-weight: 400; }
@@ -212,7 +216,7 @@
   <!-- What to generate -->
   <form id="genForm" novalidate>
     <label for="prompt">Describe the image</label>
-    <textarea id="prompt" rows="3" placeholder="A lighthouse on a cliff at sunset, oil painting" enterkeyhint="go"></textarea>
+    <textarea id="prompt" rows="3" placeholder="fox, anthro, explorer outfit, jungle ruins, sunbeams" enterkeyhint="go"></textarea>
 
     <fieldset class="chips">
       <legend>Shape</legend>
@@ -234,7 +238,23 @@
           <input id="seed" type="number" inputmode="numeric" min="0" placeholder="Random">
           <p class="hint">Same seed + prompt gives the same image.</p>
         </div>
+        <!-- Only for Stable Diffusion XL checkpoints (the furry models) -->
+        <div class="field" data-checkpoint-only>
+          <label for="guidance">Guidance (CFG)</label>
+          <input id="guidance" type="number" inputmode="decimal" min="1" max="20" step="0.5">
+          <p class="hint">How strictly to follow the prompt. 4–7 suits most furry models.</p>
+        </div>
+        <div class="field wide" data-checkpoint-only>
+          <label for="negative">Negative prompt</label>
+          <textarea id="negative" rows="2" spellcheck="false"></textarea>
+          <p class="hint">Things to keep out of the image. Blank uses the model's default.</p>
+        </div>
+        <div class="field wide" data-checkpoint-only>
+          <label class="check"><input type="checkbox" id="useQualityTags" checked> Add the model's quality tags</label>
+          <p class="hint" id="qualityTagsText"></p>
+        </div>
       </div>
+      <p class="hint tag-tip" data-checkpoint-only>Tip: these models understand e621-style tags best, e.g. "wolf, anthro, male, red scarf, snowy forest, night".</p>
     </details>
 
     <button class="btn primary big" id="generateBtn" type="submit">Generate</button>
@@ -275,6 +295,22 @@
     <div class="field" data-provider="fal">
       <label for="sFalModel">Model</label>
       <select id="sFalModel"></select>
+      <div class="field" id="sFalCustomRow" hidden>
+        <label for="sFalCustom">Custom checkpoint</label>
+        <input id="sFalCustom" type="text" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="owner/model or https://civitai.com/api/download/models/…">
+        <p class="hint">A Stable Diffusion XL model: a Hugging Face ID, or a Civitai download link (copy it from the model page's Download button).</p>
+      </div>
+    </div>
+    <div class="field" data-provider="fal">
+      <label for="sCivitaiKey">Civitai API key</label>
+      <div class="key-row">
+        <input id="sCivitaiKey" type="password" autocomplete="off" spellcheck="false">
+        <button class="btn" type="button" data-reveal="sCivitaiKey">Show</button>
+      </div>
+      <p class="hint">Needed for models hosted on Civitai, like Lox's Furry Land. Create one at <a href="https://civitai.com/user/account" target="_blank" rel="noopener">civitai.com/user/account</a> → API Keys. It is passed to fal.ai so their GPU can download the model.</p>
+    </div>
+    <div class="field" data-provider="fal">
+      <label class="check"><input type="checkbox" id="sSafety" checked> Safety filter (blocks explicit images)</label>
     </div>
 
     <!-- RunPod -->

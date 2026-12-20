@@ -322,6 +322,7 @@
       <label for="sProvider">GPU provider</label>
       <select id="sProvider">
         <option value="civitai">Civitai (furry models)</option>
+        <option value="modal">Modal (your own GPU, furry models)</option>
         <option value="fal">fal.ai (FLUX, general purpose)</option>
         <option value="runpod">RunPod Serverless</option>
         <option value="demo">Demo (no GPU, no cost)</option>
@@ -345,6 +346,30 @@
         <input id="sCivitaiCustom" type="text" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="https://civitai.com/models/…?modelVersionId=…">
         <p class="hint">Open the model on Civitai, pick the version, then copy the page link (it must include ?modelVersionId=). Stable Diffusion XL, Illustrious, Pony and NoobAI models work.</p>
       </div>
+    </div>
+
+    <!-- Modal -->
+    <div class="field" data-provider="modal" hidden>
+      <label for="sModalUrl">Service address</label>
+      <input id="sModalUrl" type="url" inputmode="url" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="https://yourname--gpu-image-api.modal.run">
+      <p class="hint">Shown at the end of the "Deploy GPU service to Modal" run on GitHub. Setup steps are in modal_service/README.md.</p>
+    </div>
+    <div class="field" data-provider="modal" hidden>
+      <label for="sModalKey">App key</label>
+      <div class="key-row">
+        <input id="sModalKey" type="password" autocomplete="off" spellcheck="false">
+        <button class="btn" type="button" data-reveal="sModalKey">Show</button>
+      </div>
+      <div class="actions">
+        <button class="btn small" type="button" id="genModalKeyBtn">Generate key</button>
+        <button class="btn small" type="button" id="copyModalKeyBtn">Copy key</button>
+      </div>
+      <p class="hint" id="modalKeyHint">A password only this app and your Modal service know. Generate one, copy it, and save it on GitHub as the APP_KEY secret.</p>
+    </div>
+    <div class="field" data-provider="modal" hidden>
+      <label for="sModalModel">Model</label>
+      <select id="sModalModel"></select>
+      <p class="hint">The model must be downloaded by the deploy run (its "models" box).</p>
     </div>
 
     <!-- fal.ai -->

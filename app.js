@@ -15,6 +15,9 @@ const DEFAULT_SETTINGS = {
   civitaiKey: '',
   civitaiModel: 'lox-furry-land-v5',
   civitaiCustomModel: '', // model page link or AIR id, for "Other Civitai model"
+  modalUrl: '',           // https://<workspace>--gpu-image-api.modal.run
+  modalKey: '',           // shared secret with the Modal service (its APP_KEY)
+  modalModel: 'lox-furry-land-v5',
   falKey: '',
   falModel: 'fal-ai/flux/schnell',
   safetyFilter: true,     // ask the provider to block explicit images
@@ -152,6 +155,12 @@ const el = {
   sCivitaiModel: $('sCivitaiModel'),
   sCivitaiCustom: $('sCivitaiCustom'),
   sCivitaiCustomRow: $('sCivitaiCustomRow'),
+  sModalUrl: $('sModalUrl'),
+  sModalKey: $('sModalKey'),
+  sModalModel: $('sModalModel'),
+  genModalKey: $('genModalKeyBtn'),
+  copyModalKey: $('copyModalKeyBtn'),
+  modalKeyHint: $('modalKeyHint'),
   sSafety: $('sSafety'),
   sRunpodKey: $('sRunpodKey'),
   sRunpodEndpoint: $('sRunpodEndpoint'),
@@ -628,6 +637,9 @@ function openSettings() {
   el.sCivitaiKey.value = settings.civitaiKey;
   el.sCivitaiModel.value = civitaiModelFor(settings).id;
   el.sCivitaiCustom.value = settings.civitaiCustomModel;
+  el.sModalUrl.value = settings.modalUrl;
+  el.sModalKey.value = settings.modalKey;
+  el.sModalModel.value = modalModelFor(settings).id;
   el.sSafety.checked = settings.safetyFilter !== false;
   showCustomModelField();
   el.sRunpodKey.value = settings.runpodKey;
@@ -654,6 +666,9 @@ function saveSettingsFromDialog(event) {
     civitaiKey: el.sCivitaiKey.value.trim(),
     civitaiModel: el.sCivitaiModel.value,
     civitaiCustomModel: el.sCivitaiCustom.value.trim(),
+    modalUrl: el.sModalUrl.value.trim().replace(/\/+$/, ''),
+    modalKey: el.sModalKey.value.trim(),
+    modalModel: el.sModalModel.value,
     safetyFilter: el.sSafety.checked,
     runpodKey: el.sRunpodKey.value.trim(),
     runpodEndpoint: el.sRunpodEndpoint.value.trim(),
@@ -665,6 +680,30 @@ function saveSettingsFromDialog(event) {
   hideError();
 }
 
+/** Makes a random 32-character key for the Modal service and shows it so it can be copied. */
+function generateModalKey() {
+  const bytes = crypto.getRandomValues(new Uint8Array(24));
+  const key = btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_');
+  el.sModalKey.value = key;
+  el.sModalKey.type = 'text';
+  document.querySelector('[data-reveal="sModalKey"]').textContent = 'Hide';
+  el.modalKeyHint.textContent = 'New key made. Copy it, save it on GitHub as the APP_KEY secret, then tap Save here.';
+}
+
+async function copyModalKey() {
+  const key = el.sModalKey.value.trim();
+  if (!key) { el.modalKeyHint.textContent = 'Generate a key first.'; return; }
+  try {
+    await navigator.clipboard.writeText(key);
+    el.modalKeyHint.textContent = 'Copied. Paste it into GitHub as the APP_KEY secret.';
+  } catch {
+    // Clipboard blocked: show the key and select it so it can be copied by hand.
+    el.sModalKey.type = 'text';
+    el.sModalKey.select();
+    el.modalKeyHint.textContent = 'Couldn\'t copy automatically. The key is selected: copy it by hand.';
+  }
+}
+
 /** The custom-checkpoint link field only matters when that model is chosen. */
 function showCustomModelField() {
   el.sCivitaiCustomRow.hidden = el.sCivitaiModel.value !== 'custom';
@@ -674,6 +713,7 @@ function showCustomModelField() {
 function populateModelList() {
   el.sFalModel.replaceChildren(...FAL_MODELS.map(model => new Option(model.label, model.id)));
   el.sCivitaiModel.replaceChildren(...CIVITAI_MODELS.map(model => new Option(model.label, model.id)));
+  el.sModalModel.replaceChildren(...MODAL_MODELS.map(model => new Option(model.label, model.id)));
 }
 
 /* ------------------------------------------------------------------ */
@@ -705,6 +745,8 @@ function bindEvents() {
   el.settingsForm.addEventListener('submit', saveSettingsFromDialog);
   el.sProvider.addEventListener('change', () => showProviderFields(el.sProvider.value));
   el.sCivitaiModel.addEventListener('change', showCustomModelField);
+  el.genModalKey.addEventListener('click', generateModalKey);
+  el.copyModalKey.addEventListener('click', copyModalKey);
   el.sRunpodTemplate.addEventListener('input', () => el.sRunpodTemplate.setCustomValidity(''));
   el.resetTemplate.addEventListener('click', () => { el.sRunpodTemplate.value = RUNPOD_DEFAULT_TEMPLATE; });
   el.clearHistory.addEventListener('click', async () => {

@@ -19,7 +19,7 @@ it keeps going without you. As soon as the provider accepts a job, the app saves
 tracking details on your phone. When you reopen the app, it checks on the job and then
 downloads and shows the image. Switching apps or losing signal briefly doesn't fail a job
 either: the app keeps retrying, and the image arrives when you're back. Civitai and fal.ai keep
-results for a long time; RunPod keeps them for about 30 minutes after a job finishes, so
+results for a long time; Modal keeps them for about a day; RunPod keeps them for about 30 minutes after a job finishes, so
 reopen within that window. Saved jobs older than a day are forgotten.
 
 **Saved prompts.** Tap **Save prompt** under the description to keep it, with its shape,
@@ -35,6 +35,7 @@ No GPU is left running between images: you pay per image or per second of GPU ti
 | Provider | What you need | Cost (roughly) |
 |---|---|---|
 | **Civitai** (default, furry models) | Civitai API key + Buzz on your Civitai account | About 3 Buzz per image (1,000 Buzz = $1) |
+| **Modal** (your own GPU service, same furry models) | A Modal account + a one-time deploy from GitHub: see [`modal_service/README.md`](modal_service/README.md) | About 1–2¢ per image |
 | **fal.ai** (FLUX, general purpose) | API key from https://fal.ai/dashboard/keys | FLUX schnell is about $0.003 per megapixel |
 | **RunPod Serverless** | API key + an endpoint ID (a public one, or one you deployed) | Per second of GPU time |
 | **Demo** | Nothing | Free. Draws a placeholder locally, so you can try the app |
@@ -61,6 +62,16 @@ fal.ai, but fal retired its endpoint for custom models in late 2026.)
   images. On Civitai, explicit images also need Buzz that permits mature content.
 - Respect each model's licence: Lox's Furry Land asks for credit to its author, and limits
   commercial use.
+
+### Your own GPU service (Modal)
+
+`modal_service/` is a small server that runs the same Civitai checkpoints on a GPU you rent by
+the second from Modal. It has no content filter of its own and needs no Buzz; the app's
+**Safety filter** switch still adds safe-content words to the negative prompt when it's on.
+The GPU starts when you tap Generate (about 10–30 seconds with the memory snapshot) and
+shuts down 30 seconds after the image is done. You deploy it once from your phone with the
+**Deploy GPU service to Modal** GitHub Action. Step-by-step instructions are in
+[`modal_service/README.md`](modal_service/README.md).
 
 For RunPod, the JSON sent to the worker is editable in Settings, because each worker expects
 different input. The app finds the image in the worker's output whether it's a URL or base64.
@@ -94,10 +105,13 @@ and set a spending limit at the provider to be safe.
 |---|---|
 | `index.html` | Page layout and styles |
 | `app.js` | Screen logic: settings, the generate flow, progress, saving, history |
-| `providers.js` | All network code for Civitai, fal.ai, RunPod and Demo, behind one shared interface |
+| `providers.js` | All network code for Civitai, Modal, fal.ai, RunPod and Demo, behind one shared interface |
 | `saved-prompts.js` | Saved prompts: storage, the list, and backup export/import |
 | `sw.js` | Service worker: offline start and home-screen install (caches only the app's own files) |
 | `manifest.webmanifest`, `icon*.png`, `icon.svg` | Home-screen name and icons |
+| `modal_service/app.py` | The GPU server deployed to Modal: downloads checkpoints, generates images, small web API |
+| `modal_service/README.md` | Setup steps for the Modal service |
+| `.github/workflows/deploy-modal.yml` | GitHub Action that downloads the models and deploys the Modal service |
 
 **Adding a provider:** add an object with `id`, `label`, `describe()`, `defaultSteps()`,
 `submit()`, `wait()` and `cancel()` to `providers.js`, register it in `PROVIDERS`, and add an `<option>` plus its

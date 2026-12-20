@@ -517,6 +517,103 @@ const CivitaiProvider = {
 };
 
 /* ------------------------------------------------------------------ */
+/* Modal — your own GPU service (see modal_service/ in this repo).    */
+/* A GPU starts for each request and shuts down soon after; you pay   */
+/* Modal per second of GPU time.                                      */
+/* ------------------------------------------------------------------ */
+
+/** Models the Modal service can run: the furry checkpoints, with the same defaults as on Civitai. */
+const MODAL_MODELS = CIVITAI_MODELS.filter(m => m.air);
+
+function modalModelFor(settings) {
+  return MODAL_MODELS.find(m => m.id === settings.modalModel) ?? MODAL_MODELS[0];
+}
+
+const ModalProvider = {
+  id: 'modal',
+  label: 'Modal',
+
+  describe(settings) {
+    return `Modal · ${modalModelFor(settings).label}`;
+  },
+
+  defaultSteps(settings) {
+    return modalModelFor(settings).steps;
+  },
+
+  modelOptions(settings) {
+    const model = modalModelFor(settings);
+    return { isCheckpoint: true, guidance: model.guidance, negative: model.negative, qualityTags: model.qualityTags };
+  },
+
+  /** The service address from Settings, checked and without a trailing slash. */
+  baseUrl(settings) {
+    const url = (settings.modalUrl ?? '').trim().replace(/\/+$/, '');
+    if (!url) throw new ProviderError('Add your Modal service address in Settings first (it ends in .modal.run).');
+    if (!/^https:\/\/[a-z0-9.-]+\.modal\.run$/i.test(url)) {
+      throw new ProviderError('The Modal service address should look like https://yourname--gpu-image-api.modal.run');
+    }
+    return url;
+  },
+
+  headers(settings) {
+    const key = (settings.modalKey ?? '').trim();
+    if (!key) throw new ProviderError('Add your Modal app key in Settings first.');
+    return { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' };
+  },
+
+  async submit(job, settings, signal) {
+    const base = this.baseUrl(settings);
+    const model = modalModelFor(settings);
+    const body = {
+      prompt: job.prompt,
+      // Same rule as Civitai: the safety filter steers away from mature results.
+      negative_prompt: settings.safetyFilter === false
+        ? (job.negativePrompt ?? '')
+        : [job.negativePrompt, SAFE_NEGATIVE].filter(Boolean).join(', '),
+      model: model.id,
+      width: job.width,
+      height: job.height,
+      steps: job.steps,
+      guidance: job.guidance ?? model.guidance,
+      seed: job.seed,
+    };
+    const started = await requestJson(`${base}/generate`, {
+      method: 'POST', headers: this.headers(settings), body: JSON.stringify(body), signal,
+    }, 'Modal');
+    if (!started?.call_id) throw new ProviderError('Modal accepted the request but sent back no job ID.');
+    return { base, callId: started.call_id, modelName: model.label };
+  },
+
+  async wait(ticket, settings, onStatus, signal) {
+    const headers = this.headers(settings);
+    const url = `${ticket.base}/result/${encodeURIComponent(ticket.callId)}`;
+
+    const done = await pollUntil(async () => {
+      const result = await requestJson(url, { headers, signal }, 'Modal');
+      if (result?.status === 'done') return result;
+      if (result?.stage === 'running' && result.steps) {
+        onStatus('running', `The GPU is generating your image (step ${result.step} of ${result.steps})…`);
+      } else {
+        onStatus('queue', 'Starting a GPU on Modal (usually 10–30 seconds)…');
+      }
+      return null;
+    }, signal, troubleReporter(onStatus, 'running'));
+
+    if (!done.image) throw new ProviderError('Modal finished but returned no image.');
+    return { imageUrl: `data:image/jpeg;base64,${done.image}`, seed: done.seed, model: ticket.modelName };
+  },
+
+  cancel(ticket, settings) {
+    try {
+      fetch(`${ticket.base}/cancel/${encodeURIComponent(ticket.callId)}`, {
+        method: 'POST', headers: this.headers(settings),
+      }).catch(() => {});
+    } catch { /* no key: nothing to cancel with */ }
+  },
+};
+
+/* ------------------------------------------------------------------ */
 /* RunPod Serverless — your own (or a public) GPU endpoint.            */
 /* Docs: https://docs.runpod.io/serverless/endpoints/operations        */
 /* ------------------------------------------------------------------ */
@@ -684,6 +781,7 @@ const DemoProvider = {
 /** All providers, keyed by id. app.js reads from here. */
 const PROVIDERS = {
   civitai: CivitaiProvider,
+  modal: ModalProvider,
   fal: FalProvider,
   runpod: RunPodProvider,
   demo: DemoProvider,

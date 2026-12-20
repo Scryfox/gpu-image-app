@@ -371,6 +371,21 @@ function civitaiAirFor(model, settings) {
   throw new ProviderError('For "Other Civitai model", paste a model page link that includes ?modelVersionId= (pick the version on the page first), or an AIR id.');
 }
 
+/** Words added to the negative prompt while the safety filter is on (see submit()). */
+const SAFE_NEGATIVE = 'nsfw, explicit, suggestive';
+
+/** Explains a withheld image in plain words. */
+function civitaiBlockedError(image) {
+  const rating = image.nsfwLevel ? ` "${String(image.nsfwLevel).toUpperCase()}"` : '';
+  if (image.blockedReason === 'MatureContent') {
+    return new ProviderError(
+      `Civitai rated this image${rating} (mature) and withheld it, so only a blurred copy exists. `
+      + 'Buzz was still charged. Reword the prompt to keep it PG-13 (e.g. describe clothing more modestly). '
+      + 'Mature images need yellow Buzz and the safety filter turned off.');
+  }
+  return new ProviderError(`Civitai withheld this image (${image.blockedReason}).`);
+}
+
 const CivitaiProvider = {
   id: 'civitai',
   label: 'Civitai',
@@ -409,7 +424,11 @@ const CivitaiProvider = {
         input: {
           model: civitaiAirFor(model, settings),
           prompt: job.prompt,
-          negativePrompt: job.negativePrompt ?? '',
+          // With the safety filter on, steer the model away from mature results, which
+          // Civitai would blur and still charge for.
+          negativePrompt: settings.safetyFilter === false
+            ? (job.negativePrompt ?? '')
+            : [job.negativePrompt, SAFE_NEGATIVE].filter(Boolean).join(', '),
           scheduler: model.scheduler,
           steps: job.steps,
           cfgScale: job.guidance ?? model.guidance,
@@ -461,13 +480,30 @@ const CivitaiProvider = {
       }
     }, signal, troubleReporter(onStatus, 'running'));
 
-    const image = workflow.steps?.[0]?.output?.images?.[0];
+    // Civitai rates each finished image for mature content. Until that check is done, the
+    // only link may be a blurred stand-in, so wait for the rating before downloading.
+    const image = await this.waitForRating(workflow, url, headers, onStatus, signal);
     if (!image) throw new ProviderError('Civitai finished but returned no image.');
-    if (image.blockedReason) {
-      throw new ProviderError(`Civitai withheld this image (${image.blockedReason}). If it was flagged as mature, the safety filter in Settings is on.`);
-    }
+    if (image.blockedReason) throw civitaiBlockedError(image);
     if (!image.url) throw new ProviderError('Civitai finished, but the image isn\'t ready to download yet. Try again shortly.', { retryable: true });
     return { imageUrl: image.url, seed: workflow.steps[0].input?.seed, model: ticket.modelName };
+  },
+
+  /** Re-reads the workflow until its image has a content rating (or is blocked), for up to a minute. */
+  async waitForRating(workflow, url, headers, onStatus, signal) {
+    const imageOf = wf => wf?.steps?.[0]?.output?.images?.[0];
+    const isRated = img => !img || img.blockedReason || (img.nsfwLevel && img.nsfwLevel !== 'na');
+    let image = imageOf(workflow);
+    for (let attempt = 0; attempt < 30 && !isRated(image); attempt++) {
+      onStatus('running', 'Civitai is checking the finished image…');
+      await sleep(2000, signal);
+      try {
+        image = imageOf(await requestJson(url, { headers, signal }, 'Civitai'));
+      } catch (err) {
+        if (!err.retryable) throw err;
+      }
+    }
+    return image;
   },
 
   /** Cancels the workflow; Civitai refunds Buzz for work that hadn't started. */

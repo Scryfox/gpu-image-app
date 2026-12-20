@@ -406,11 +406,15 @@ async function downloadImage(result, signal) {
   try {
     const response = await fetch(url, { signal });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    // Civitai redirects withheld images to a blurred placeholder: never save that as the result.
+    if (/\/blobs\/blocked\//.test(response.url)) {
+      throw new ProviderError('Civitai withheld this image as mature content and sent a blurred placeholder. Reword the prompt to keep it PG-13, or use yellow Buzz with the safety filter off.');
+    }
     const blob = await response.blob();
     if (blob.size === 0) throw new Error('empty file');
     return { blob, remoteUrl };
   } catch (err) {
-    if (err.name === 'AbortError') throw err;
+    if (err.name === 'AbortError' || err instanceof ProviderError) throw err;
     console.warn('Could not download a copy of the image; showing the link instead.', err);
     return { blob: null, remoteUrl: url };
   }

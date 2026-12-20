@@ -24,7 +24,11 @@ const DEFAULT_SETTINGS = {
   runpodKey: '',
   runpodEndpoint: RUNPOD_DEFAULT_ENDPOINT,
   runpodTemplate: RUNPOD_DEFAULT_TEMPLATE,
+  imageCount: 1,          // images per Generate tap (the "Images" chips)
 };
+
+/** Most images one Generate tap can make. */
+const MAX_IMAGE_COUNT = 4;
 
 function loadSettings() {
   try {
@@ -118,6 +122,7 @@ const $ = id => document.getElementById(id);
 const el = {
   form: $('genForm'),
   prompt: $('prompt'),
+  countHint: $('countHint'),
   steps: $('steps'),
   seed: $('seed'),
   negative: $('negative'),
@@ -196,6 +201,19 @@ function setStage(stage, message) {
   if (message) el.progressMessage.textContent = message;
 }
 
+/** How many images the "Images" chips ask for (1-4). */
+function selectedCount() {
+  const checked = document.querySelector('input[name="count"]:checked');
+  return Math.min(MAX_IMAGE_COUNT, Math.max(1, parseInt(checked?.value, 10) || 1));
+}
+
+/** Checks the chip for the saved count and shows the billing hint when it's above 1. */
+function showImageCount(count) {
+  const input = document.querySelector(`input[name="count"][value="${count}"]`);
+  if (input) input.checked = true;
+  el.countHint.hidden = count <= 1;
+}
+
 function selectedSize() {
   const checked = document.querySelector('input[name="size"]:checked');
   const [width, height] = checked.value.split('x').map(Number);
@@ -211,13 +229,36 @@ function selectedSize() {
 const PENDING_KEY = 'gpuimg.pending.v1';
 const PENDING_MAX_AGE_MS = 24 * 60 * 60 * 1000; // after a day, providers have dropped the result
 
+/*
+ * A saved record looks like:
+ *   { providerId, startedAt, display,
+ *     total,      // images asked for in this batch
+ *     entries,    // images still on their way: [{ index, job, ticket }], in order
+ *     problems }  // messages for images in this batch that failed for good
+ */
+
 function loadPending() {
   try {
-    const record = JSON.parse(localStorage.getItem(PENDING_KEY) || 'null');
+    const record = normalizePending(JSON.parse(localStorage.getItem(PENDING_KEY) || 'null'));
     if (record && Date.now() - record.startedAt < PENDING_MAX_AGE_MS && PROVIDERS[record.providerId]) return record;
   } catch { /* storage blocked or corrupt: nothing to resume */ }
   clearPending();
   return null;
+}
+
+/** Upgrades a record saved by the single-image version of the app ({ job, ticket }). */
+function normalizePending(record) {
+  if (!record) return null;
+  if (!record.entries && record.ticket) {
+    record.entries = [{ index: 1, job: record.job, ticket: record.ticket }];
+    record.total = 1;
+    delete record.job;
+    delete record.ticket;
+  }
+  if (!Array.isArray(record.entries) || record.entries.length === 0) return null;
+  record.total ??= record.entries.length;
+  record.problems ??= [];
+  return record;
 }
 
 function savePending(record) {
@@ -229,16 +270,16 @@ function clearPending() {
 }
 
 /* ------------------------------------------------------------------ */
-/* Starting a new image                                                */
+/* Starting new images                                                 */
 /* ------------------------------------------------------------------ */
 
 async function startGeneration() {
   if (activeRun) return;
 
-  // Only one job at a time: if an earlier one is still out there, follow it instead.
+  // One batch at a time: if earlier images are still out there, follow them instead.
   const earlier = loadPending();
   if (earlier) {
-    showError('Your earlier image is still on its way, so it comes first. Tap Cancel to drop it.');
+    showError('Your earlier images are still on their way, so they come first. Tap Cancel to drop them.');
     followJob(earlier, { resumed: true });
     return;
   }
@@ -252,12 +293,16 @@ async function startGeneration() {
   const provider = PROVIDERS[settings.provider];
   const options = modelOptions();
   const { width, height } = selectedSize();
-  // Always choose a seed here, so the same image can be made again later.
+  // Always choose seeds here, so the same images can be made again later. With a seed typed
+  // in, a batch uses seed, seed+1, seed+2…, so the whole batch can be repeated.
   const seedInput = parseInt(el.seed.value, 10);
+  const count = selectedCount();
+  const seeds = Array.from({ length: count }, (_, i) =>
+    Number.isFinite(seedInput) ? seedInput + i : Math.floor(Math.random() * 2 ** 31));
   const guidanceInput = parseFloat(el.guidance.value);
   const negativePrompt = el.negative.value.trim() || options.negative;
   const addTags = options.isCheckpoint && el.useQualityTags.checked && options.qualityTags;
-  const job = {
+  const baseJob = {
     // Quality tags go first: that's where tag-trained models weigh them most.
     prompt: addTags ? `${options.qualityTags}, ${prompt}` : prompt,
     negativePrompt,
@@ -265,40 +310,74 @@ async function startGeneration() {
     width,
     height,
     steps: parseInt(el.steps.value, 10) || provider.defaultSteps(settings),
-    seed: Number.isFinite(seedInput) ? seedInput : Math.floor(Math.random() * 2 ** 31),
   };
 
-  // Everything needed to finish this job later, even after the app is closed.
+  // Everything needed to finish these images later, even after the app is closed.
   const record = {
     providerId: provider.id,
-    job,
     startedAt: Date.now(),
-    ticket: null,
+    total: count,
+    entries: [],
+    problems: [],
     // What to show and remember in history (the user's own words, not the added tags).
     display: {
       prompt,
       negativePrompt: options.isCheckpoint ? el.negative.value.trim() : '',
-      guidance: options.isCheckpoint && el.guidance.value ? job.guidance : null,
+      guidance: options.isCheckpoint && el.guidance.value ? baseJob.guidance : null,
     },
   };
 
   hideError();
   await beginRun(record.startedAt);
-  setStage('queue', `Sending your request to ${provider.label}…`);
-  try {
-    record.ticket = await provider.submit(job, settings, activeRun.controller.signal);
-  } catch (err) {
-    endRun();
-    if (err.name !== 'AbortError') showError(errorMessage(err));
-    return;
+  const { signal } = activeRun.controller;
+
+  // Hand every image to the provider up front. Each is saved as soon as it's accepted,
+  // so closing the app mid-way loses nothing that has started.
+  for (let index = 1; index <= count; index++) {
+    setStage('queue', count > 1
+      ? `Sending request ${index} of ${count} to ${provider.label}…`
+      : `Sending your request to ${provider.label}…`);
+    const job = { ...baseJob, seed: seeds[index - 1] };
+    try {
+      const ticket = await provider.submit(job, settings, signal);
+      record.entries.push({ index, job, ticket });
+      savePending(record);
+    } catch (err) {
+      if (err.name === 'AbortError') {
+        cancelEntries(provider, record.entries);
+        clearPending();
+        endRun();
+        showError('Cancelled.');
+        return;
+      }
+      if (record.entries.length === 0) {
+        // Nothing started: same as a single failed image.
+        endRun();
+        showError(errorMessage(err));
+        return;
+      }
+      // Some images started: finish those, and say why the rest didn't.
+      record.problems.push(`Only ${record.entries.length} of ${count} images could be started. ${errorMessage(err)}`);
+      savePending(record);
+      break;
+    }
   }
-  savePending(record);
   await followJob(record);
 }
 
+/** Asks the provider to stop every image still on its way (best effort). */
+function cancelEntries(provider, entries) {
+  for (const entry of entries) {
+    Promise.resolve()
+      .then(() => provider.cancel(entry.ticket, settings))
+      .catch(err => console.warn('Cancel request failed', err));
+  }
+}
+
 /* ------------------------------------------------------------------ */
-/* Following a job to the end: wait -> download -> save -> show       */
-/* Used for new jobs and for jobs picked up after the app reopens.    */
+/* Following a batch to the end: for each image, in order,           */
+/* wait -> download -> save -> show.                                  */
+/* Used for new batches and for ones picked up after the app reopens. */
 /* ------------------------------------------------------------------ */
 
 async function followJob(record, { resumed = false } = {}) {
@@ -306,57 +385,89 @@ async function followJob(record, { resumed = false } = {}) {
   activeRun.record = record;
   const { signal } = activeRun.controller;
   const provider = PROVIDERS[record.providerId];
-  if (resumed) setStage('queue', 'Picking up the image you started earlier…');
+  const isBatch = record.total > 1;
+  if (resumed) setStage('queue', isBatch ? 'Picking up the images you started earlier…' : 'Picking up the image you started earlier…');
 
+  let lastFinishedAt = record.startedAt; // for each image's own generation time
   try {
-    // Steps 1 and 2: the provider's GPU makes the image (it may already be done).
-    const result = await provider.wait(record.ticket, settings, setStage, signal);
+    while (record.entries.length > 0) {
+      const entry = record.entries[0];
+      // In a batch, every progress message says which image it is about.
+      const prefix = isBatch ? `Image ${entry.index} of ${record.total}: ` : '';
+      const report = (stage, message) => setStage(stage, message && prefix + message);
 
-    // Step 3: download the image onto the phone.
-    setStage('download', 'Downloading the image to your phone…');
-    const downloaded = await downloadImage(result, signal);
+      try {
+        const item = await makeHistoryItem(provider, record, entry, report, signal, {
+          // Generation time is only meaningful if the app stayed open the whole way.
+          timedFrom: resumed ? null : lastFinishedAt,
+        });
+        await History.add(item);
+        showItem(item);
+        await renderHistory();
+      } catch (err) {
+        // Cancel and "still working, try later" end the whole batch (handled below).
+        if (err.name === 'AbortError' || err.retryable) throw err;
+        // Anything else failed only this image: note it and carry on with the rest.
+        const message = errorMessage(err);
+        record.problems.push(isBatch ? `Image ${entry.index}: ${message}`
+          : resumed ? `Couldn't finish your earlier image. ${message}` : message);
+      }
 
-    // Step 4: keep it in history and show it.
-    const { job, display } = record;
-    const item = {
-      id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-      createdAt: Date.now(),
-      prompt: display.prompt,
-      provider: provider.label,
-      model: result.model,
-      width: job.width,
-      height: job.height,
-      steps: job.steps,
-      negativePrompt: display.negativePrompt,
-      guidance: display.guidance,
-      seed: result.seed ?? job.seed,
-      // Generation time is only meaningful if the app stayed open the whole way.
-      seconds: resumed ? null : Math.round((Date.now() - record.startedAt) / 1000),
-      blob: downloaded.blob,           // null if only a link could be kept
-      remoteUrl: downloaded.remoteUrl, // the provider's link, when there is one
-    };
-    await History.add(item);
-    clearPending();
+      // This image is finished, one way or the other.
+      record.entries.shift();
+      lastFinishedAt = Date.now();
+      if (record.entries.length > 0) savePending(record); else clearPending();
+    }
+
     setStage('done', 'Done');
-    hideError();
-    showItem(item);
-    await renderHistory();
+    if (record.problems.length > 0) showError(record.problems.join('\n'));
+    else hideError();
   } catch (err) {
     if (err.name === 'AbortError') {
       // Only the Cancel button aborts.
-      provider.cancel(record.ticket, settings);
+      cancelEntries(provider, record.entries);
       clearPending();
-      showError('Cancelled. The provider was asked to stop the job.');
-    } else if (err.retryable) {
-      // The job is still at the provider: keep it saved and try again later.
-      showError(`${errorMessage(err)} Your image is still being made; it will be picked up when you're back online or reopen the app.`);
+      showError(isBatch
+        ? 'Cancelled. The provider was asked to stop the remaining images.'
+        : 'Cancelled. The provider was asked to stop the job.');
     } else {
-      clearPending();
-      showError(resumed ? `Couldn't finish your earlier image. ${errorMessage(err)}` : errorMessage(err));
+      // Retryable: the images are still at the provider, so keep them saved and try again later.
+      const waiting = record.entries.length;
+      showError(`${errorMessage(err)} ${waiting > 1 ? `Your ${waiting} remaining images are` : 'Your image is'} still being made; `
+        + `${waiting > 1 ? 'they' : 'it'} will be picked up when you're back online or reopen the app.`);
     }
   } finally {
     endRun();
   }
+}
+
+/**
+ * One image of a batch, from the provider's GPU to a history item.
+ * Steps 1-2: the GPU makes the image (it may already be done). Step 3: download it.
+ */
+async function makeHistoryItem(provider, record, entry, report, signal, { timedFrom }) {
+  const result = await provider.wait(entry.ticket, settings, report, signal);
+  report('download', 'Downloading the image to your phone…');
+  const downloaded = await downloadImage(result, signal);
+
+  const { job } = entry;
+  const { display } = record;
+  return {
+    id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    createdAt: Date.now(),
+    prompt: display.prompt,
+    provider: provider.label,
+    model: result.model,
+    width: job.width,
+    height: job.height,
+    steps: job.steps,
+    negativePrompt: display.negativePrompt,
+    guidance: display.guidance,
+    seed: result.seed ?? job.seed,
+    seconds: timedFrom == null ? null : Math.round((Date.now() - timedFrom) / 1000),
+    blob: downloaded.blob,           // null if only a link could be kept
+    remoteUrl: downloaded.remoteUrl, // the provider's link, when there is one
+  };
 }
 
 /** Picks up a saved job if there is one and nothing is running. */
@@ -685,6 +796,7 @@ function saveSettingsFromDialog(event) {
     }
   }
   settings = {
+    ...settings, // keep values set outside this dialog, such as the image count
     provider: el.sProvider.value,
     falKey: el.sFalKey.value.trim(),
     falModel: el.sFalModel.value,
@@ -775,6 +887,13 @@ function bindEvents() {
   el.sRunpodTemplate.addEventListener('input', () => el.sRunpodTemplate.setCustomValidity(''));
   el.resetTemplate.addEventListener('click', () => { el.sRunpodTemplate.value = RUNPOD_DEFAULT_TEMPLATE; });
   el.clearHistory.addEventListener('click', clearAllHistory);
+  document.querySelectorAll('input[name="count"]').forEach(input => {
+    input.addEventListener('change', () => {
+      settings.imageCount = selectedCount();
+      saveSettings(settings);
+      showImageCount(settings.imageCount);
+    });
+  });
 
   // Show/hide buttons for the API key fields.
   document.querySelectorAll('[data-reveal]').forEach(button => {
@@ -797,6 +916,7 @@ async function init() {
   bindEvents();
   initSavedPrompts({ readForm: readPromptForm, fillForm: fillPromptForm });
   updateProviderLine();
+  showImageCount(settings.imageCount ?? 1);
   await History.open();
   await renderHistory();
   if (historyItems[0]) showItem(historyItems[0]);

@@ -22,6 +22,11 @@ either: the app keeps retrying, and the image arrives when you're back. Civitai 
 results for a long time; Modal keeps them for about a day; RunPod keeps them for about 30 minutes after a job finishes, so
 reopen within that window. Saved jobs older than a day are forgotten.
 
+**Several images at once.** Pick **Images: 1–4** under Shape. Each image gets its own seed
+(with a seed typed in under Advanced, the batch uses seed, seed+1, …, so it can be repeated)
+and is billed separately. Images appear one at a time as they finish, and a batch survives
+closing the app just like a single image. If one image fails, the others still arrive.
+
 **Saved prompts.** Tap **Save prompt** under the description to keep it, with its shape,
 negative prompt, steps and CFG. Open **Saved prompts** and tap one to load it. Saving with
 an existing name replaces that prompt. Saved prompts live in this browser only, so use

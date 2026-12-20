@@ -155,7 +155,7 @@
   .hint { color: var(--muted); font-size: 13px; margin: 0; font-weight: 400; }
   .provider-line { color: var(--muted); font-size: 14px; text-align: center; margin: 0; }
   .error {
-    margin: 0; padding: 12px 14px; border-radius: 12px; overflow-wrap: anywhere;
+    margin: 0; padding: 12px 14px; border-radius: 12px; overflow-wrap: anywhere; white-space: pre-line;
     background: rgba(255, 138, 122, 0.12); border: 1px solid rgba(255, 138, 122, 0.4); color: var(--danger);
   }
 
@@ -276,6 +276,16 @@
       <label><input type="radio" name="size" value="768x1344"><span><i style="width:10px;height:16px"></i>Portrait</span></label>
       <label><input type="radio" name="size" value="1344x768"><span><i style="width:16px;height:10px"></i>Landscape</span></label>
     </fieldset>
+
+    <!-- How many images to make from this prompt, each with its own seed. -->
+    <fieldset class="chips">
+      <legend>Images</legend>
+      <label><input type="radio" name="count" value="1" checked><span>1</span></label>
+      <label><input type="radio" name="count" value="2"><span>2</span></label>
+      <label><input type="radio" name="count" value="3"><span>3</span></label>
+      <label><input type="radio" name="count" value="4"><span>4</span></label>
+    </fieldset>
+    <p class="hint" id="countHint" hidden>Each image gets its own seed and is billed separately. They appear one at a time as they finish.</p>
 
     <details>
       <summary>Advanced</summary>

@@ -46,6 +46,8 @@ each). The first run takes roughly 10 minutes, mostly downloading the model.
 - **The very first image** takes a few minutes: Modal builds the software image and saves a
   snapshot of the loaded model. After that, a GPU starts in roughly 10–30 seconds.
 - **Images in a row** are fast (about 10–15 seconds each) while the GPU is still on.
+- **Several images at once:** the images of a batch queue up for the same GPU, one after
+  another, so you pay for one start-up instead of several.
 - **Busy GPUs:** the service asks for an L4 first, then an A10G, then an L40S, so it isn't
   stuck when one type is sold out. If all three are busy, the image waits in Modal's queue.
 - **Cost:** the GPU is billed per second, including the 30 idle seconds after each image.

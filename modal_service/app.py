@@ -130,6 +130,9 @@ def download_models(models: str = DEFAULT_MODEL):
     volumes={MODELS_DIR: models_volume},
     scaledown_window=IDLE_SECONDS,
     timeout=10 * 60,
+    # One GPU per model at most: the images of a batch queue up for the same warm GPU
+    # instead of each paying for its own cold start and idle time.
+    max_containers=1,
     # Saves the container after loading the model into memory, so later cold starts skip that.
     enable_memory_snapshot=True,
 )
@@ -258,8 +261,10 @@ def api():
             return {"status": "pending", **state}
         except modal.exception.OutputExpiredError:
             raise HTTPException(status_code=410, detail="This result has expired.")
-        except Exception as error:  # the job itself failed, e.g. a missing model
-            raise HTTPException(status_code=500, detail=f"Generation failed: {error}")
+        except Exception as error:  # the job itself failed, e.g. a missing model or out of memory
+            # Reported as a normal answer, not HTTP 500: the app treats 5xx as a passing
+            # server problem and keeps retrying, but a failed job will never succeed.
+            return {"status": "failed", "error": str(error) or type(error).__name__}
         return {"status": "done", **output}
 
     @web.post("/cancel/{call_id}", dependencies=[Depends(check_key)])

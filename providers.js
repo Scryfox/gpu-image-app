@@ -595,6 +595,8 @@ const ModalProvider = {
     const done = await pollUntil(async () => {
       const result = await requestJson(url, { headers, signal }, 'Modal');
       if (result?.status === 'done') return result;
+      // The job itself failed on the GPU; retrying won't help.
+      if (result?.status === 'failed') throw new ProviderError(`Modal couldn't make the image: ${result.error || 'unknown error'}`);
       if (result?.stage === 'running' && result.steps) {
         onStatus('running', `The GPU is generating your image (step ${result.step} of ${result.steps})…`);
       } else if (Date.now() - waitStartedAt < 60_000) {

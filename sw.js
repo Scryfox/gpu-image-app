@@ -5,7 +5,7 @@
  */
 'use strict';
 
-const CACHE_NAME = 'gpu-image-v13';
+const CACHE_NAME = 'gpu-image-v14';
 const APP_FILES = [
   './',
   './index.html',
@@ -40,8 +40,10 @@ self.addEventListener('fetch', event => {
   if (request.method !== 'GET' || new URL(request.url).origin !== self.location.origin) return;
 
   // Network first, so updates show up straight away; cached copy when offline.
+  // `no-cache` makes the browser check with GitHub Pages every time instead of reusing a
+  // copy for up to 10 minutes (its max-age). Unchanged files cost only a tiny "not modified" reply.
   event.respondWith(
-    fetch(request)
+    fetch(request, { cache: 'no-cache' })
       .then(response => {
         const copy = response.clone();
         caches.open(CACHE_NAME).then(cache => cache.put(request, copy));

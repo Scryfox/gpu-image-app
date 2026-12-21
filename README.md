@@ -125,7 +125,7 @@ needs no Buzz. A GPU starts when you tap Generate and shuts down 30 seconds afte
 result. You deploy it once from your phone with the **Deploy GPU service to Modal** GitHub
 Action. Step-by-step instructions are in [`modal_service/README.md`](modal_service/README.md).
 
-**Normal models** (general-purpose images; run on an L40S, A100 or H100 GPU):
+**Normal models** (general-purpose images; run on an L40S GPU, or an 80 GB A100 or H100 for Qwen-Image):
 
 | Model | Good at | Hugging Face page | Licence |
 |---|---|---|---|

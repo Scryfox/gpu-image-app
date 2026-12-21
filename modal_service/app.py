@@ -5,6 +5,7 @@ requested and shut down shortly after.
 The app has three modes, and each runs on its own kind of GPU worker:
   Furry    Generator        Stable Diffusion XL checkpoints from Civitai   L4 / A10G / L40S
   Normal   ImageGenerator   general-purpose image models from Hugging Face  L40S / A100 / H100
+           LargeImageGenerator  the same, for models that need 80 GB (Qwen)  A100 / H100 / H200
   Video    VideoGenerator   video-with-sound models from Hugging Face       H200 / B200
 
 Other pieces:
@@ -75,6 +76,9 @@ class HubModel:
     user_steps: bool = False
     # Repository files that aren't needed, such as a second copy of the weights in another format.
     skip: tuple[str, ...] = ()
+    # True if it needs an 80 GB GPU: weights plus working memory at its full size don't fit in
+    # an L40S's 48 GB. Such image models run on LargeImageGenerator.
+    large: bool = False
 
 
 HUB_MODELS = {
@@ -86,12 +90,14 @@ HUB_MODELS = {
         pipeline="QwenImage21Pipeline", kind="image",
         # The checkpoint brings its own 8-step schedule; no classifier-free guidance.
         settings={"use_kv_cache": True},
+        large=True,  # 32 GB of weights plus 2048-pixel working memory overflow 48 GB
     ),
     "qwen-image-2.1": HubModel(
         repo="Qwen/Qwen-Image-2.1", revision="d26bb61231c349cf6b7896fa83353113880e1ba3",
         pipeline="QwenImage21Pipeline", kind="image",
         settings={"use_kv_cache": True},  # sampled without guidance, as its authors intend
         user_steps=True,                  # 40 by default (the app sends it)
+        large=True,
     ),
     # Z-Image Turbo (Alibaba Tongyi, Nov 2025): fast and strong at photographs. Apache 2.0.
     "z-image-turbo": HubModel(
@@ -151,6 +157,7 @@ VIDEO_FRAMES = 5 * VIDEO_FPS + 1  # these models need a multiple of 8, plus 1
 #   Video (27-80 GB):       H200 has 141 GB, enough to keep a whole video model on the GPU.
 GPU = ["L4", "A10G", "L40S"]
 IMAGE_GPU = ["L40S", "A100-80GB", "H100"]
+LARGE_IMAGE_GPU = ["A100-80GB", "H100", "H200"]  # 80 GB or more, for HubModel(large=True)
 VIDEO_GPU = ["H200", "B200"]
 # How long a GPU stays on after the last job, in case another follows. Billed while idle,
 # so keep it short for occasional single images.
@@ -450,12 +457,15 @@ class Generator:
 
 
 # --------------------------------------------------------------------------------------------
-# Normal worker: general-purpose image models from Hugging Face
+# Normal workers: general-purpose image models from Hugging Face
+#
+# HubImageWorker holds the code; ImageGenerator and LargeImageGenerator run it on different
+# GPUs (Modal finds the methods and the model_id parameter through inheritance).
 # --------------------------------------------------------------------------------------------
 
-@app.cls(
+# Everything about the two image workers except their GPUs.
+IMAGE_WORKER_OPTIONS = dict(
     image=hub_image,
-    gpu=IMAGE_GPU,
     volumes={MODELS_DIR: models_volume},
     scaledown_window=IDLE_SECONDS,
     timeout=10 * 60,
@@ -464,7 +474,11 @@ class Generator:
     memory=48 * 1024,
     enable_memory_snapshot=True,
 )
-class ImageGenerator:
+
+
+class HubImageWorker:
+    """Loads one Hugging Face image model and makes images with it (not deployed by itself)."""
+
     model_id: str = modal.parameter()
 
     @modal.enter(snap=True)
@@ -503,6 +517,16 @@ class ImageGenerator:
 
         progress.pop(call_id, None)
         return {"image": jpeg_base64(image), "seed": seed}
+
+
+@app.cls(gpu=IMAGE_GPU, **IMAGE_WORKER_OPTIONS)
+class ImageGenerator(HubImageWorker):
+    """Normal image models that fit in 48 GB."""
+
+
+@app.cls(gpu=LARGE_IMAGE_GPU, **IMAGE_WORKER_OPTIONS)
+class LargeImageGenerator(HubImageWorker):
+    """Normal image models that need an 80 GB GPU (HubModel.large)."""
 
 
 # --------------------------------------------------------------------------------------------
@@ -613,6 +637,16 @@ def worker_kind(model_id: str) -> str:
     return "furry" if model_id in CHECKPOINTS else HUB_MODELS[model_id].kind
 
 
+def worker_name(model_id: str) -> str:
+    """The name of the worker class that runs a model."""
+    kind = worker_kind(model_id)
+    if kind == "furry":
+        return "Generator"
+    if kind == "video":
+        return "VideoGenerator"
+    return "LargeImageGenerator" if HUB_MODELS[model_id].large else "ImageGenerator"
+
+
 @app.function(
     image=web_image,
     secrets=[modal.Secret.from_name("gpu-image-app-key")],
@@ -689,7 +723,8 @@ def api():
             call = Generator(model_id=model_id).generate.spawn(
                 negative_prompt=request.negative_prompt, steps=request.steps, guidance=request.guidance, **common)
         elif kind == "image":
-            call = ImageGenerator(model_id=model_id).generate.spawn(steps=request.steps, **common)
+            worker = LargeImageGenerator if HUB_MODELS[model_id].large else ImageGenerator
+            call = worker(model_id=model_id).generate.spawn(steps=request.steps, **common)
         else:
             call = VideoGenerator(model_id=model_id).generate.spawn(**common)
         return {"call_id": call.object_id}
@@ -735,18 +770,13 @@ def smoke_test(models: str = "normal,video", out_dir: str = "smoke-test"):
     Makes one test output per model on the deployed service and saves it to `out_dir`, printing
     how long each took (the first call after a deploy includes loading the model).
     """
-    workers = {
-        "furry": modal.Cls.from_name(APP_NAME, "Generator"),
-        "image": modal.Cls.from_name(APP_NAME, "ImageGenerator"),
-        "video": modal.Cls.from_name(APP_NAME, "VideoGenerator"),
-    }
     Path(out_dir).mkdir(exist_ok=True)
     failures = 0
     for model_id in resolve_models(models):
         kind = worker_kind(model_id)
         width, height = SMOKE_SIZES[kind]
         args = {"prompt": SMOKE_PROMPT, "width": width, "height": height, "seed": 1234}
-        worker = workers[kind](model_id=model_id)
+        worker = modal.Cls.from_name(APP_NAME, worker_name(model_id))(model_id=model_id)
         started = time.monotonic()
         try:
             if kind == "furry":

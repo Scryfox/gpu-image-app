@@ -74,7 +74,8 @@ retried by running the workflow again with its id.
   another, so you pay for one start-up instead of several.
 - **Busy GPUs:** each kind of model asks for several GPU types in turn, so it isn't stuck
   when one is sold out: Furry an L4, then an A10G, then an L40S; Normal an L40S, then an
-  A100 (80 GB), then an H100; Video an H200, then a B200. If all are busy, the job waits in
+  A100 (80 GB), then an H100, except Qwen-Image, which needs 80 GB: an A100 (80 GB), then
+  an H100, then an H200; Video an H200, then a B200. If all are busy, the job waits in
   Modal's queue.
 - **Cost:** the GPU is billed per second, including the 30 idle seconds after each result.
   Roughly, from Modal's prices: a Furry image 1–2¢; a Normal image 3–6¢ on its own, less in a

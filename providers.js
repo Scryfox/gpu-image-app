@@ -635,7 +635,7 @@ function modalCompareModels(settings) {
 const MODAL_START_TIMES = {
   furry: { usual: 'usually 10–30 seconds', patienceMs: 60_000 },
   normal: { usual: 'about 1 minute: the model is large', patienceMs: 3 * 60_000 },
-  video: { usual: '2–4 minutes: video models are very large', patienceMs: 6 * 60_000 },
+  video: { usual: '1–3 minutes for a video, start-up included', patienceMs: 4 * 60_000 },
 };
 
 const ModalProvider = {

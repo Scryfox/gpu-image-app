@@ -63,9 +63,9 @@ retried by running the workflow again with its id.
 - **The very first image** of each model takes a few minutes: Modal builds the software
   image and saves a snapshot of the loaded model. After that, a GPU starts in roughly
   10–30 seconds for Furry models and about a minute for Normal models, which are bigger.
-- **Videos** start more slowly: the video models are 27–95 GB and are loaded onto the GPU each
-  time one starts, which takes a few minutes. Making the clip then takes about 1–3 minutes.
-  You can close the app while you wait.
+- **Videos** take about 1–3 minutes from tapping Generate, start-up included (in testing:
+  LTX-2.3 and Kandinsky 6 Lite about 70 seconds, Kandinsky 6 Pro about 3 minutes). You can
+  close the app while you wait.
 - **Images in a row** are fast (about 10–15 seconds each for Furry, a little longer for
   Normal) while the GPU is still on.
 - **Long prompts and weights:** the whole prompt is used, however long (it's read in

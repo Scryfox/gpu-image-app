@@ -119,6 +119,12 @@
   .btn:disabled { opacity: 0.6; cursor: default; }
   .btn.danger { color: var(--danger); }
   .btn.small { min-height: 36px; padding: 6px 12px; font-size: 14px; }
+  .seed-lock {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+    padding: 8px 8px 8px 14px; border-radius: 12px; border: 1px solid var(--line);
+    background: var(--panel); font-size: 14px;
+  }
+  .seed-lock[hidden] { display: none; }
   .section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 
   /* ---------- Form ---------- */
@@ -318,7 +324,7 @@
         <div class="field">
           <label for="seed">Seed</label>
           <input id="seed" type="number" inputmode="numeric" min="0" placeholder="Random">
-          <p class="hint">Same seed + prompt gives the same image.</p>
+          <p class="hint">Leave empty for a new image each time. Same seed + prompt gives the same image.</p>
         </div>
         <!-- Only for Stable Diffusion XL checkpoints (the furry models) -->
         <div class="field" data-checkpoint-only>
@@ -338,6 +344,12 @@
       </div>
       <p class="hint tag-tip" data-checkpoint-only>Tip: these models understand e621-style tags best, e.g. "wolf, anthro, male, red scarf, snowy forest, night".</p>
     </details>
+
+    <!-- Shown whenever a seed is typed in, so a fixed seed is never hidden inside Advanced. -->
+    <div class="seed-lock" id="seedLock" hidden>
+      <span>Seed fixed at <b id="seedLockValue"></b>: every image uses it.</span>
+      <button class="btn small" id="randomSeedBtn" type="button">Make random</button>
+    </div>
 
     <button class="btn primary big" id="generateBtn" type="submit">Generate</button>
     <p class="provider-line" id="providerLine"></p>

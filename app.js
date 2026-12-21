@@ -125,6 +125,9 @@ const el = {
   countHint: $('countHint'),
   steps: $('steps'),
   seed: $('seed'),
+  seedLock: $('seedLock'),
+  seedLockValue: $('seedLockValue'),
+  randomSeed: $('randomSeedBtn'),
   negative: $('negative'),
   guidance: $('guidance'),
   useQualityTags: $('useQualityTags'),
@@ -202,6 +205,13 @@ function setStage(stage, message) {
     li.classList.toggle('active', i === index && stage !== 'done');
   });
   if (message) el.progressMessage.textContent = message;
+}
+
+/** Shows "Seed fixed at N" above Generate whenever the Seed box (inside Advanced) has a value. */
+function updateSeedLock() {
+  const seed = parseInt(el.seed.value, 10);
+  el.seedLock.hidden = !Number.isFinite(seed);
+  if (Number.isFinite(seed)) el.seedLockValue.textContent = String(seed);
 }
 
 /** How many images the "Images" chips ask for (1-4). */
@@ -703,15 +713,21 @@ function fillPromptForm(entry) {
   el.steps.value = entry.steps ?? '';
   el.guidance.value = entry.guidance ?? '';
   el.seed.value = '';
+  updateSeedLock();
   const size = document.querySelector(`input[name="size"][value="${entry.width}x${entry.height}"]`);
   if (size) size.checked = true;
   el.prompt.focus();
 }
 
+/**
+ * Copies the shown image's prompt and settings into the form. The seed is left random, so
+ * reusing a prompt makes new variations; the image's seed is in its caption to type in.
+ */
 function reuseCurrent() {
   if (!currentItem) return;
   el.prompt.value = currentItem.prompt;
-  el.seed.value = currentItem.seed;
+  el.seed.value = '';
+  updateSeedLock();
   el.negative.value = currentItem.negativePrompt ?? '';
   el.guidance.value = currentItem.guidance ?? '';
   const size = document.querySelector(`input[name="size"][value="${currentItem.width}x${currentItem.height}"]`);
@@ -951,6 +967,8 @@ function bindEvents() {
   el.sRunpodTemplate.addEventListener('input', () => el.sRunpodTemplate.setCustomValidity(''));
   el.resetTemplate.addEventListener('click', () => { el.sRunpodTemplate.value = RUNPOD_DEFAULT_TEMPLATE; });
   el.clearHistory.addEventListener('click', clearAllHistory);
+  el.seed.addEventListener('input', updateSeedLock);
+  el.randomSeed.addEventListener('click', () => { el.seed.value = ''; updateSeedLock(); });
   document.querySelectorAll('input[name="count"]').forEach(input => {
     input.addEventListener('change', () => {
       settings.imageCount = selectedCount();
@@ -981,6 +999,7 @@ async function init() {
   initSavedPrompts({ readForm: readPromptForm, fillForm: fillPromptForm });
   updateProviderLine();
   showImageCount(settings.imageCount ?? 1);
+  updateSeedLock(); // the browser may restore a typed seed after a reload
   await History.open();
   await renderHistory();
   if (historyItems[0]) showItem(historyItems[0]);

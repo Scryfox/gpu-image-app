@@ -161,6 +161,7 @@ const el = {
   guidance: $('guidance'),
   useQualityTags: $('useQualityTags'),
   qualityTagsText: $('qualityTagsText'),
+  leadInHint: $('leadInHint'),
   checkpointOnly: document.querySelectorAll('[data-checkpoint-only]'),
   generate: $('generateBtn'),
   providerLine: $('providerLine'),
@@ -477,9 +478,10 @@ function planJobs(provider, prompt, style = null) {
     const { width, height } = selectedSize(modelSettings);
     const defaultSteps = provider.defaultSteps(modelSettings);
     return {
-      // Quality tags go first: that's where tag-trained models weigh them most.
-      // The chosen style's text goes at the end, after the user's own description.
-      prompt: [addTags ? options.qualityTags : '', prompt, style?.text ?? '']
+      // Quality tags (furry checkpoints) or the furry lead-in (general models in Furry mode)
+      // go first: that's where models weigh them most. The chosen style's text goes at the
+      // end, after the user's own description.
+      prompt: [addTags ? options.qualityTags : '', options.promptLeadIn, prompt, style?.text ?? '']
         .filter(Boolean).join(', '),
       negativePrompt: typedNegative || options.negative,
       guidance: Number.isFinite(typedGuidance) ? typedGuidance : options.guidance,
@@ -1121,7 +1123,8 @@ async function renderHistory() {
  *     prompts, CFG and quality tags;
  *   mode: 'furry', 'normal' or 'video'; sizes: { square, portrait, landscape } as [w, h];
  *   fixedSteps: true for models whose number of steps can't be changed;
- *   loraFamily: which LoRAs it takes (see loras.js), or null for none.
+ *   loraFamily: which LoRAs it takes (see loras.js), or null for none;
+ *   promptLeadIn: text put before the prompt (general models in Furry mode), or ''.
  */
 function modelOptions(forSettings = settings) {
   const provider = PROVIDERS[forSettings.provider];
@@ -1131,6 +1134,7 @@ function modelOptions(forSettings = settings) {
     sizes: DEFAULT_SIZES,
     fixedSteps: false,
     loraFamily: null,
+    promptLeadIn: '',
     ...provider.modelOptions?.(forSettings),
   };
 }
@@ -1229,9 +1233,9 @@ function updateModelSwitcher() {
   el.modelRow.hidden = !choice;
   if (!choice) return;
   el.modelLabel.textContent = `Model (${PROVIDERS[settings.provider].label})`;
-  el.modelSelect.replaceChildren(...choice.models().map(model => new Option(
+  el.modelSelect.replaceChildren(...groupedOptions(choice.models(), model =>
     // The Settings label says "set below"; here the link lives in Settings.
-    model.id === 'custom' ? 'Other Civitai model (link in Settings)' : model.label, model.id)));
+    model.id === 'custom' ? 'Other Civitai model (link in Settings)' : model.label));
   if (settings.provider === 'modal') {
     const { noun, nouns } = MODES[currentMode()];
     const count = modalCompareModels(settings).length;
@@ -1239,6 +1243,26 @@ function updateModelSwitcher() {
   }
   el.modelSelect.value = isModalCompareAll(settings) ? EVERY_MODEL : settings[choice.settingKey];
   if (el.modelSelect.selectedIndex < 0) el.modelSelect.selectedIndex = 0; // saved id no longer listed
+}
+
+/**
+ * Menu entries for a list of models: plain options, or one <optgroup> per `group` when the
+ * list mixes groups (Furry mode on Modal: furry models, then general models made furry).
+ */
+function groupedOptions(models, labelOf) {
+  const groups = new Map(); // group name -> its options, in list order
+  for (const model of models) {
+    const name = model.group ?? '';
+    if (!groups.has(name)) groups.set(name, []);
+    groups.get(name).push(new Option(labelOf(model), model.id));
+  }
+  if (groups.size <= 1) return [...groups.values()].flat();
+  return [...groups].map(([name, options]) => {
+    const group = document.createElement('optgroup');
+    group.label = name;
+    group.append(...options);
+    return group;
+  });
 }
 
 /** Saves the model picked on the main page. */
@@ -1291,11 +1315,28 @@ function updateProviderLine() {
     el.negative.placeholder = "Default: each model's own negative prompt";
     el.guidance.placeholder = "each model's own";
   }
+  showLeadInHint();
   el.qualityTagsText.textContent = isModalCompareAll(settings)
     ? "Each model's own recommended quality tags."
     : options.qualityTags || 'This model has no quality tags set.';
   el.useQualityTags.disabled = !options.qualityTags;
   refreshLoras(); // the LoRAs box shows only for models that take LoRAs
+}
+
+/** Says what a general model in Furry mode adds to the prompt, so the result isn't a mystery. */
+function showLeadInHint() {
+  const models = isModalCompareAll(settings) ? modalCompareModels(settings) : [null];
+  const leadIns = models.map(model =>
+    modelOptions(model ? { ...settings, modalModel: model.id } : settings).promptLeadIn);
+  const leadIn = leadIns.find(Boolean);
+  el.leadInHint.hidden = !leadIn;
+  if (!leadIn) return;
+  // Kept short, above the prompt: the first words of the lead-in, the rest in the README.
+  const opening = leadIn.split(', ').slice(0, 2).join(', ');
+  el.leadInHint.textContent = isModalCompareAll(settings)
+    ? `For the general models, "${opening}…" is added before your prompt. Pick a look under Style.`
+    : `General model: "${opening}…" is added before your prompt. Pick a look under Style.`;
+  el.leadInHint.title = leadIn; // the whole lead-in, for a long press or hover
 }
 
 /**

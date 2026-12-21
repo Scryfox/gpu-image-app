@@ -99,6 +99,10 @@ about $1–2 for all the Normal and Video models. To test LoRAs too, put Civitai
 (the `modelVersionId=` number in a LoRA's link) in **loras**, with optional strengths, e.g.
 `123456:0.8,789012`: each model gets the ones made for it.
 
+To see how models handle a particular prompt, fill in **prompt** (and **size**, e.g.
+`1024x1024`, for quicker images) and tick **thumbnails**: a small copy of each image is printed
+in the run's log. The repository is public, so anyone can see that prompt and those copies.
+
 ## Changing things
 
 - **Add a furry model:** add it to `CHECKPOINTS` in `app.py` (name → Civitai version id), add

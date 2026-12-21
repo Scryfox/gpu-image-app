@@ -415,7 +415,9 @@ const CIVITAI_MODELS = [
     qualityTags: '',
     negative: '',
   },
-].map(model => ({ mode: 'furry', steps: 28, guidance: 5.5, scheduler: 'eulerA', clipSkip: 2, loraFamily: 'sdxl', ...model }));
+].map(model => ({
+  mode: 'furry', group: 'Furry models', steps: 28, guidance: 5.5, scheduler: 'eulerA', clipSkip: 2, loraFamily: 'sdxl', ...model,
+}));
 
 function civitaiModelFor(settings) {
   return CIVITAI_MODELS.find(m => m.id === settings.civitaiModel) ?? CIVITAI_MODELS[0];
@@ -607,6 +609,31 @@ const MODAL_NORMAL_MODELS = [
   { id: 'flux2-klein-4b', label: 'FLUX.2 [klein] 4B: quickest', shortName: 'FLUX.2 klein 4B', steps: 4, loraFamily: 'flux2-klein-4b' },
 ].map(model => ({ mode: 'normal', fixedSteps: true, sizes: DEFAULT_SIZES, ...model }));
 
+/*
+ * The general models again, in Furry mode: FURRY_LEAD_IN goes before the prompt, so they draw
+ * an anthro character. Without it, a short furry prompt ("fox, male, explorer outfit") gave a
+ * human man on Qwen-Image and an ordinary four-legged fox on ERNIE. Its wording was tested on
+ * all of them: naming the upright, human-like body shape, snout and tail, and "fur, scales or
+ * feathers" rather than only fur, gave anthro foxes, wolves and dragons most reliably.
+ * The Style menu then picks the look. The service runs `serviceModel`; their images go in the
+ * Furry History. Without the lead-in, the same models are in Normal mode.
+ */
+const FURRY_LEAD_IN = 'furry art, anthro, a bipedal anthropomorphic animal character with a human-like body shape, '
+  + "an animal head with a snout, the animal's fur, scales or feathers all over, and a tail";
+/** Their order in the menu: most reliably anthro first. Z-Image Turbo is last: with a bare
+ *  prompt ("wolf, female, red scarf") it drew a four-legged wolf; with clothes or a pose, fine. */
+const GENERAL_FURRY_ORDER = ['qwen-image-2.1-turbo', 'qwen-image-2.1', 'ernie-image-turbo', 'flux2-klein-4b', 'z-image-turbo'];
+const MODAL_GENERAL_FURRY_MODELS = GENERAL_FURRY_ORDER.map(id => MODAL_NORMAL_MODELS.find(m => m.id === id)).map(model => ({
+  ...model,
+  id: `furry-art:${model.id}`,
+  serviceModel: model.id,
+  label: `${model.shortName} (general model)`,
+  mode: 'furry',
+  group: 'General models, made furry',
+  promptLeadIn: FURRY_LEAD_IN,
+  startTimes: 'normal', // a large model: it starts like the Normal ones
+}));
+
 /** Video models on Modal: 5-second clips with sound, at about 540p. */
 const MODAL_VIDEO_MODELS = [
   { id: 'ltx-2.3-fast', label: 'LTX-2.3: fast, good sound', shortName: 'LTX-2.3', steps: 8, sizes: LTX_SIZES },
@@ -614,8 +641,18 @@ const MODAL_VIDEO_MODELS = [
   { id: 'kandinsky-6-lite', label: 'Kandinsky 6 Lite: quick drafts', shortName: 'Kandinsky 6 Lite', steps: 10, sizes: KANDINSKY_SIZES },
 ].map(model => ({ mode: 'video', fixedSteps: true, ...model }));
 
-/** Every model the Modal service can run: the furry checkpoints (with the same defaults as on Civitai), then the rest. */
-const MODAL_MODELS = [...CIVITAI_MODELS.filter(m => m.air), ...MODAL_NORMAL_MODELS, ...MODAL_VIDEO_MODELS];
+/**
+ * Every model the Modal service can run, in menu order: the furry checkpoints (with the same
+ * defaults as on Civitai), the general models made furry, then the Normal and Video models.
+ */
+const MODAL_MODELS = [
+  ...CIVITAI_MODELS.filter(m => m.air), ...MODAL_GENERAL_FURRY_MODELS, ...MODAL_NORMAL_MODELS, ...MODAL_VIDEO_MODELS,
+];
+
+/** True for the furry SDXL checkpoints: the only models with a negative prompt, CFG and quality tags. */
+function isFurryCheckpoint(model) {
+  return model.mode === 'furry' && !model.serviceModel;
+}
 
 function modalModelFor(settings) {
   return MODAL_MODELS.find(m => m.id === settings.modalModel) ?? MODAL_MODELS[0];
@@ -666,7 +703,7 @@ const ModalProvider = {
     const model = modalModelFor(settings);
     return {
       // Only the furry SDXL checkpoints take a negative prompt, CFG and quality tags.
-      isCheckpoint: model.mode === 'furry',
+      isCheckpoint: isFurryCheckpoint(model),
       guidance: model.guidance ?? null,
       negative: model.negative ?? '',
       qualityTags: model.qualityTags ?? '',
@@ -674,6 +711,7 @@ const ModalProvider = {
       sizes: model.sizes ?? DEFAULT_SIZES,
       fixedSteps: model.fixedSteps === true,
       loraFamily: model.loraFamily ?? null, // which LoRAs fit (see loras.js); null: none
+      promptLeadIn: model.promptLeadIn ?? '', // general models in Furry mode: FURRY_LEAD_IN
     };
   },
 
@@ -699,13 +737,13 @@ const ModalProvider = {
     const model = MODAL_MODELS.find(m => m.id === job.modelId) ?? modalModelFor(settings);
     const body = {
       prompt: job.prompt,
-      model: model.id,
+      model: model.serviceModel ?? model.id, // a general model made furry runs as itself
       width: job.width,
       height: job.height,
       steps: job.steps,
       seed: job.seed,
     };
-    if (model.mode === 'furry') {
+    if (isFurryCheckpoint(model)) {
       // Same rule as Civitai: the safety filter steers away from mature results.
       body.negative_prompt = settings.safetyFilter === false
         ? (job.negativePrompt ?? '')
@@ -725,7 +763,8 @@ const ModalProvider = {
       method: 'POST', headers: this.headers(settings), body: JSON.stringify(body), signal,
     }, 'Modal');
     if (!started?.call_id) throw new ProviderError('Modal accepted the request but sent back no job ID.');
-    return { base, callId: started.call_id, modelName: model.shortName ?? model.label, kind: model.mode };
+    // `kind` picks the waiting message's start-up time (MODAL_START_TIMES).
+    return { base, callId: started.call_id, modelName: model.shortName ?? model.label, kind: model.startTimes ?? model.mode };
   },
 
   async wait(ticket, settings, onStatus, signal) {

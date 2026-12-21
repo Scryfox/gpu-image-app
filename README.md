@@ -48,7 +48,33 @@ closing the app just like a single image. If one image fails, the others still a
 video) with each Modal model of the current mode, from the same prompt and seed. Each model
 uses its own size for the chosen shape, and its own recommended tags, negative prompt and CFG
 (anything typed under Advanced applies to all). Swipe through the results to compare; each is
-labelled with its model.
+labelled with its model. In Furry mode that's 11 images: the 6 furry models and the 5 general
+models made furry (below).
+
+**Furry art from the general models (Modal).** In Furry mode, the Model menu on Modal has two
+groups: **Furry models** (made for furry art) and **General models, made furry**: Qwen-Image
+2.1 Turbo, Qwen-Image 2.1, ERNIE-Image Turbo, FLUX.2 klein 4B and Z-Image Turbo. These are
+the Normal models, which follow long, plain-English descriptions closely, but weren't made for
+furry art: with a short prompt like "fox, male, explorer outfit", Qwen-Image drew a human man
+and ERNIE an ordinary four-legged fox. So in Furry mode the app puts this lead-in before your
+prompt (its start is shown under the Model menu):
+
+> furry art, anthro, a bipedal anthropomorphic animal character with a human-like body shape,
+> an animal head with a snout, the animal's fur, scales or feathers all over, and a tail
+
+Then pick a look from **Furry art styles** in the Style menu. Their images go in Furry
+History, and the same models without the lead-in are still in Normal mode. From testing:
+
+- Say what the character wears or does ("explorer outfit, leather satchel, standing in a
+  forest"). With only a species and a colour, the general models sometimes draw an ordinary
+  animal. Z-Image Turbo does this most, so it's last in the menu.
+- For scales or feathers, name them ("dragon, green scales, horns, wings"): Qwen-Image tends
+  to give a dragon fur.
+- They know far fewer furry tags, species and art styles than the furry models, but they
+  follow long descriptions more closely, and Qwen-Image can draw lettering.
+- Z-Image Turbo and FLUX.2 klein take LoRAs here too, e.g. a furry-style LoRA made for
+  Z-Image Turbo from Civitai.
+- They cost like Normal images (a few cents each) and start like them (about a minute).
 
 **Shape and size.** Square, Portrait and Landscape give each model the size it was made for:
 1024×1024 (and 768×1344) for most image models, 2048×2048 (and 1536×2752) for Qwen-Image,
@@ -74,7 +100,9 @@ an existing name replaces that prompt. Saved prompts live in this browser only, 
 **Style.** The **Style** menu under the saved-prompt buttons adds a piece of text to the end of
 your prompt, e.g. *Watercolor* adds "watercolor (medium), traditional media, soft colors, paper
 texture". The text is shown under the menu. It works with every model and service, including
-"Every model". Pick **＋ New style…** to make your own (a name and the text to add); select one
+"Every model". The **Furry art styles** (Cel-shaded, Soft painted, Toony, Realistic fur, Kemono,
+Painted comic) are written in plain words, so the general models follow them as well as the
+furry models do; each was tried on the general models before going in. Pick **＋ New style…** to make your own (a name and the text to add); select one
 of yours to get a **Delete this style** button. The chosen style is remembered, saved with
 saved prompts, shown under each image, and put back by **Reuse**. Your own styles live in
 this browser only.

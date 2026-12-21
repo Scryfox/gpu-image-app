@@ -24,8 +24,24 @@ const STYLE_TEXT_MAX = 400;
 const STYLE_NONE = '';
 const STYLE_NEW = '__new__';
 
-/** Tags that the furry models (trained on e621/booru tags) understand well. */
+/*
+ * Built-in styles, in two groups of the menu:
+ *  - Furry art styles: the usual looks of furry art, in plain words that the general models
+ *    (Furry mode's "General models, made furry") follow as well as the furry models do;
+ *  - Styles: tags that the furry models (trained on e621/booru tags) understand well.
+ */
+const FURRY_ART_STYLES = [
+  { id: 'furry-cel', name: 'Cel-shaded', text: '2D digital illustration, clean lineart, cel shading, flat vibrant colors' },
+  { id: 'furry-painted', name: 'Soft painted', text: 'painterly digital painting, soft brushwork, detailed fluffy fur, warm rim lighting' },
+  { id: 'furry-toony', name: 'Toony', text: 'toony cartoon style, bold outlines, exaggerated expressive pose, big eyes, bright flat colors, simple shading' },
+  // "furry" in these two: without it, general models drew a plain wolf, or a girl with wolf ears.
+  { id: 'furry-realistic-fur', name: 'Realistic fur', text: 'semi-realistic furry digital painting, realistic fur texture with fine strands, lifelike eyes, natural lighting, detailed background' },
+  { id: 'furry-kemono', name: 'Kemono', text: 'kemono furry style, soft anime shading, rounded cute proportions, large expressive eyes, soft pastel colors' },
+  { id: 'furry-painted-comic', name: 'Painted comic', text: 'painted comic book illustration, textured brushwork with inked outlines, dramatic moody lighting, muted earthy colors with glowing accents' },
+].map(style => ({ ...style, group: 'Furry art styles' }));
+
 const BUILT_IN_STYLES = [
+  ...FURRY_ART_STYLES,
   { id: 'anime', name: 'Anime', text: 'anime coloring, cel shading, vibrant colors, clean lineart' },
   { id: 'watercolor', name: 'Watercolor', text: 'watercolor \\(medium\\), traditional media, soft colors, paper texture' },
   { id: 'oil-painting', name: 'Oil painting', text: 'oil painting \\(medium\\), painterly, visible brush strokes, rich colors' },
@@ -38,7 +54,7 @@ const BUILT_IN_STYLES = [
   { id: 'dark-fantasy', name: 'Dark fantasy', text: 'dark fantasy, moody lighting, dark atmosphere, dramatic shadows' },
   { id: 'neon', name: 'Neon / cyberpunk', text: 'cyberpunk, neon lights, night, city lights, glowing' },
   { id: 'pixel-art', name: 'Pixel art', text: 'pixel art' },
-].map(style => ({ ...style, builtIn: true }));
+].map(style => ({ group: 'Styles', ...style, builtIn: true }));
 
 /* ------------------------------------------------------------------ */
 /* Storage of the user's own styles                                    */
@@ -160,9 +176,10 @@ function renderStyleMenu() {
     return optgroup;
   };
   const custom = Styles.custom();
+  const builtInGroups = [...new Set(BUILT_IN_STYLES.map(style => style.group))];
   styleEl.select.replaceChildren(
     new Option('None', STYLE_NONE),
-    group('Styles', BUILT_IN_STYLES),
+    ...builtInGroups.map(name => group(name, BUILT_IN_STYLES.filter(style => style.group === name))),
     ...(custom.length ? [group('Your styles', custom)] : []),
     new Option('＋ New style…', STYLE_NEW),
   );

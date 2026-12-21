@@ -487,6 +487,8 @@ function planJobs(provider, prompt, style = null) {
       height,
       steps: options.fixedSteps ? defaultSteps : (typedSteps || defaultSteps),
       seed,
+      // The turned-on LoRAs made for this model's family (none for models that don't take them).
+      loras: activeLorasFor(options.loraFamily),
       ...(modelId ? { modelId } : {}),
     };
   }
@@ -617,6 +619,7 @@ async function makeHistoryItem(provider, record, entry, report, signal, { timedF
     negativePrompt: display.negativePrompt,
     guidance: display.guidance,
     style: display.style ?? null,    // { id, name, text } of the Style used, if any
+    loras: job.loras ?? [],          // the LoRAs used (see loras.js); items from before LoRAs: none
     seed: result.seed ?? job.seed,
     seconds: timedFrom == null ? null : Math.round((Date.now() - timedFrom) / 1000),
     blob: downloaded.blob,           // the image or MP4 video; null if only a link could be kept
@@ -758,6 +761,7 @@ function showItem(item) {
     item.provider,
     item.model,
     item.style ? `${item.style.name} style` : null,
+    item.loras?.length ? `LoRAs: ${describeLoras(item.loras)}` : null,
     `${item.width}×${item.height}`,
     `seed ${item.seed}`,
     item.seconds != null ? `${item.seconds}s` : null,
@@ -940,6 +944,7 @@ function readPromptForm() {
     steps: Number.isFinite(steps) ? steps : null,
     guidance: Number.isFinite(guidance) ? guidance : null,
     styleId: selectedStyle()?.id ?? '',
+    loras: loraSelection(),
   };
 }
 
@@ -953,6 +958,8 @@ function fillPromptForm(entry) {
   updateSeedLock();
   // Prompts saved before styles existed have no styleId: leave the current style alone.
   if (entry.styleId !== undefined) restoreStyle(entry.styleId);
+  // Likewise prompts saved before LoRAs existed leave the LoRAs alone.
+  if (entry.loras !== undefined) applyLoraSelection(entry.loras);
   selectShape(shapeOf(entry.width, entry.height));
   showSizeHint();
   el.prompt.focus();
@@ -980,6 +987,8 @@ function reuseCurrent() {
   el.negative.value = currentItem.negativePrompt ?? '';
   el.guidance.value = currentItem.guidance ?? '';
   restoreStyle(currentItem.style?.id ?? '', currentItem.style?.name);
+  // Images made before LoRAs existed have no list: leave the LoRAs as they are.
+  if (currentItem.loras !== undefined) applyLoraSelection(currentItem.loras);
   selectShape(shapeOf(currentItem.width, currentItem.height));
   showSizeHint();
   el.prompt.focus();
@@ -1111,7 +1120,8 @@ async function renderHistory() {
  *   isCheckpoint, guidance, negative, qualityTags: only the furry SDXL models have negative
  *     prompts, CFG and quality tags;
  *   mode: 'furry', 'normal' or 'video'; sizes: { square, portrait, landscape } as [w, h];
- *   fixedSteps: true for models whose number of steps can't be changed.
+ *   fixedSteps: true for models whose number of steps can't be changed;
+ *   loraFamily: which LoRAs it takes (see loras.js), or null for none.
  */
 function modelOptions(forSettings = settings) {
   const provider = PROVIDERS[forSettings.provider];
@@ -1120,6 +1130,7 @@ function modelOptions(forSettings = settings) {
     mode: provider.id === 'demo' ? forSettings.demoMode : provider.modes[0],
     sizes: DEFAULT_SIZES,
     fixedSteps: false,
+    loraFamily: null,
     ...provider.modelOptions?.(forSettings),
   };
 }
@@ -1284,6 +1295,26 @@ function updateProviderLine() {
     ? "Each model's own recommended quality tags."
     : options.qualityTags || 'This model has no quality tags set.';
   el.useQualityTags.disabled = !options.qualityTags;
+  refreshLoras(); // the LoRAs box shows only for models that take LoRAs
+}
+
+/**
+ * The LoRA families of the model(s) Generate will use: one model's, or in "Every model" mode
+ * those of each Modal model of the mode. Empty when none takes LoRAs (the box then hides).
+ */
+function loraFamiliesInUse() {
+  const models = isModalCompareAll(settings) ? modalCompareModels(settings) : [null];
+  const families = models.map(model =>
+    modelOptions(model ? { ...settings, modalModel: model.id } : settings).loraFamily);
+  return [...new Set(families.filter(Boolean))];
+}
+
+/** A LoRA's trigger word, tapped: added to the end of the prompt unless it's already in it. */
+function addWordToPrompt(word) {
+  const prompt = el.prompt.value.trim();
+  if (prompt.toLowerCase().includes(word.toLowerCase())) return;
+  el.prompt.value = prompt ? `${prompt}, ${word}` : word;
+  el.prompt.dispatchEvent(new Event('input')); // anything watching the prompt sees the change
 }
 
 /* ------------------------------------------------------------------ */
@@ -1489,6 +1520,11 @@ async function init() {
   initStyles({
     selectedId: settings.styleId,
     onSelect: styleId => { settings.styleId = styleId; saveSettings(settings); },
+  });
+  initLoras({
+    families: loraFamiliesInUse,
+    apiKey: () => settings.civitaiKey ?? '',
+    onTriggerWord: addWordToPrompt,
   });
   updateProviderLine();
   showImageCount(settings.imageCount ?? 1);

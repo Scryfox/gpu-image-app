@@ -415,7 +415,7 @@ const CIVITAI_MODELS = [
     qualityTags: '',
     negative: '',
   },
-].map(model => ({ mode: 'furry', steps: 28, guidance: 5.5, scheduler: 'eulerA', clipSkip: 2, ...model }));
+].map(model => ({ mode: 'furry', steps: 28, guidance: 5.5, scheduler: 'eulerA', clipSkip: 2, loraFamily: 'sdxl', ...model }));
 
 function civitaiModelFor(settings) {
   return CIVITAI_MODELS.find(m => m.id === settings.civitaiModel) ?? CIVITAI_MODELS[0];
@@ -469,6 +469,7 @@ const CivitaiProvider = {
     return {
       isCheckpoint: true, guidance: model.guidance, negative: model.negative, qualityTags: model.qualityTags,
       mode: 'furry', sizes: DEFAULT_SIZES, fixedSteps: false,
+      loraFamily: 'sdxl', // every model here is SDXL-based, including "Other Civitai model"
     };
   },
 
@@ -504,6 +505,10 @@ const CivitaiProvider = {
           seed: job.seed,
           clipSkip: model.clipSkip,
           outputFormat: 'jpeg', // PNG costs 2 extra Buzz per image
+          // Turned-on LoRAs, keyed by their AIR id (see loras.js).
+          ...(job.loras?.length
+            ? { additionalNetworks: Object.fromEntries(job.loras.map(lora => [lora.air, { strength: lora.strength }])) }
+            : {}),
         },
       }],
     };
@@ -597,9 +602,9 @@ const CivitaiProvider = {
 const MODAL_NORMAL_MODELS = [
   { id: 'qwen-image-2.1-turbo', label: 'Qwen-Image 2.1 Turbo: best all-rounder, fast', shortName: 'Qwen-Image 2.1 Turbo', steps: 8, sizes: QWEN_SIZES },
   { id: 'qwen-image-2.1', label: 'Qwen-Image 2.1: top quality, slower', shortName: 'Qwen-Image 2.1', steps: 40, fixedSteps: false, sizes: QWEN_SIZES },
-  { id: 'z-image-turbo', label: 'Z-Image Turbo: photo-real, fast', shortName: 'Z-Image Turbo', steps: 9 },
+  { id: 'z-image-turbo', label: 'Z-Image Turbo: photo-real, fast', shortName: 'Z-Image Turbo', steps: 9, loraFamily: 'zimageturbo' },
   { id: 'ernie-image-turbo', label: 'ERNIE-Image Turbo: rich scenes, improves short prompts', shortName: 'ERNIE-Image Turbo', steps: 8 },
-  { id: 'flux2-klein-4b', label: 'FLUX.2 [klein] 4B: quickest', shortName: 'FLUX.2 klein 4B', steps: 4 },
+  { id: 'flux2-klein-4b', label: 'FLUX.2 [klein] 4B: quickest', shortName: 'FLUX.2 klein 4B', steps: 4, loraFamily: 'flux2-klein-4b' },
 ].map(model => ({ mode: 'normal', fixedSteps: true, sizes: DEFAULT_SIZES, ...model }));
 
 /** Video models on Modal: 5-second clips with sound, at about 540p. */
@@ -668,6 +673,7 @@ const ModalProvider = {
       mode: model.mode,
       sizes: model.sizes ?? DEFAULT_SIZES,
       fixedSteps: model.fixedSteps === true,
+      loraFamily: model.loraFamily ?? null, // which LoRAs fit (see loras.js); null: none
     };
   },
 
@@ -705,6 +711,15 @@ const ModalProvider = {
         ? (job.negativePrompt ?? '')
         : [job.negativePrompt, SAFE_NEGATIVE].filter(Boolean).join(', ');
       body.guidance = job.guidance ?? model.guidance;
+    }
+    if (job.loras?.length) {
+      // The service downloads LoRAs from Civitai, which some authors don't allow.
+      const civitaiOnly = job.loras.find(lora => !lora.downloadable);
+      if (civitaiOnly) {
+        throw new ProviderError(`The LoRA "${civitaiOnly.name}" can only be used on Civitai's own generator (its author `
+          + "doesn't allow downloads). Turn it off, or use Civitai as the provider.");
+      }
+      body.loras = job.loras.map(lora => ({ version_id: lora.versionId, strength: lora.strength }));
     }
     const started = await requestJson(`${base}/generate`, {
       method: 'POST', headers: this.headers(settings), body: JSON.stringify(body), signal,

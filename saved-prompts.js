@@ -3,8 +3,9 @@
  * and backup files (export / import).
  *
  * A saved prompt holds what's needed to set the form up again:
- *   { id, name, prompt, negativePrompt, width, height, steps, guidance, styleId?, savedAt }
+ *   { id, name, prompt, negativePrompt, width, height, steps, guidance, styleId?, loras?, savedAt }
  * styleId is the Style menu's choice ('' = none); prompts saved before styles existed have none.
+ * loras are the LoRAs that were on (see loras.js); prompts saved before LoRAs existed have none.
  * The seed isn't kept, so each use makes a new image.
  *
  * app.js connects this to the form by calling initSavedPrompts({ readForm, fillForm }).
@@ -73,6 +74,8 @@ function cleanEntry(p) {
     steps: num(p.steps),
     guidance: num(p.guidance),
     ...(typeof p.styleId === 'string' ? { styleId: p.styleId } : {}),
+    // The LoRAs that were on (see loras.js), checked like everything else imported.
+    ...(Array.isArray(p.loras) ? { loras: p.loras.map(cleanLora).filter(Boolean).slice(0, 20) } : {}),
     savedAt: num(p.savedAt) ?? Date.now(),
   };
 }
@@ -106,7 +109,7 @@ function localDateStamp() {
 
 /**
  * Wires up the saved-prompts controls.
- *   readForm() -> { prompt, negativePrompt, width, height, steps, guidance, styleId } from the form
+ *   readForm() -> { prompt, negativePrompt, width, height, steps, guidance, styleId, loras } from the form
  *   fillForm(entry) puts a saved prompt back into the form
  */
 function initSavedPrompts({ readForm, fillForm }) {

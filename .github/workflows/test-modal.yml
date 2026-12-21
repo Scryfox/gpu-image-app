@@ -12,6 +12,10 @@ on:
         description: 'Models to test: "all", "furry", "normal", "video", or model ids, comma-separated'
         default: normal,video
         required: true
+      loras:
+        description: 'Optional LoRAs to add: Civitai version ids with strengths, e.g. "123456:0.8,789012". Each model gets those made for it.'
+        default: ''
+        required: false
 
 permissions:
   contents: read
@@ -36,13 +40,14 @@ jobs:
       - name: Make one test output per model
         env:
           MODELS: ${{ inputs.models }}
+          LORAS: ${{ inputs.loras }}
         run: |
-          modal run modal_service/app.py::smoke_test --models "$MODELS" --out-dir smoke-test 2>&1 | tee test.log
+          modal run modal_service/app.py::smoke_test --models "$MODELS" --loras "$LORAS" --out-dir smoke-test 2>&1 | tee test.log
           status=${PIPESTATUS[0]}
           {
             echo "## Results (time includes starting the GPU and loading the model)"
             echo '```'
-            grep -E ': (OK|FAILED)' test.log || true
+            grep -E ': (OK|FAILED)|^LoRA ' test.log || true
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
           exit $status

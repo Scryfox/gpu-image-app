@@ -80,6 +80,11 @@ retried by running the workflow again with its id.
 - **Cost:** the GPU is billed per second, including the 30 idle seconds after each result.
   Roughly, from Modal's prices: a Furry image 1–2¢; a Normal image 3–6¢ on its own, less in a
   row; a video 10–40¢, most of it the start-up. Check modal.com → Usage for real numbers.
+- **LoRAs:** the Furry models, Z-Image Turbo and FLUX.2 klein 4B take LoRAs from Civitai
+  (see the app's README). The service downloads each one the first time it's used, using the
+  `CIVITAI_TOKEN` secret, and keeps it in the `gpu-image-models` volume, so that image takes a
+  few seconds longer. A warm GPU keeps the last 8 LoRAs loaded. LoRAs whose authors don't allow
+  downloads, files over 1.5 GB, and LoRAs made for other models are refused with a message.
 - **Safety filter:** with it on, the app adds "nsfw, explicit, suggestive" to the negative
   prompt of the Furry models. Turning it off removes that. The Normal and Video models take no
   negative prompt, so the switch doesn't affect them. Nothing else filters the results, so
@@ -90,7 +95,9 @@ retried by running the workflow again with its id.
 **Test models on Modal** (in the Actions tab) makes one image or video with each model you
 name (default `normal,video`), from a fixed prompt, and reports how long each took. The
 results are attached to the run as `smoke-test` for 3 days. It uses a little Modal credit:
-about $1–2 for all the Normal and Video models.
+about $1–2 for all the Normal and Video models. To test LoRAs too, put Civitai version ids
+(the `modelVersionId=` number in a LoRA's link) in **loras**, with optional strengths, e.g.
+`123456:0.8,789012`: each model gets the ones made for it.
 
 ## Changing things
 

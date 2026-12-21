@@ -3,7 +3,8 @@ GPU Image: Modal service that makes images and short videos on GPUs that start w
 requested and shut down shortly after.
 
 The app has three modes, and each runs on its own kind of GPU worker:
-  Furry    Generator        Stable Diffusion XL checkpoints from Civitai   L4 / A10G / L40S
+  Furry    Generator        Stable Diffusion XL checkpoints from Civitai,  L4 / A10G / L40S
+                            plus optional LoRAs from Civitai (also for two Normal models)
   Normal   ImageGenerator   general-purpose image models from Hugging Face  L40S / A100 / H100
            LargeImageGenerator  the same, for models that need 80 GB (Qwen)  A100 / H100 / H200
   Video    VideoGenerator   video-with-sound models from Hugging Face       H200 / B200
@@ -32,10 +33,12 @@ library warnings that could quote them are silenced.
 
 import base64
 import io
+import json
 import os
 import re
 import secrets
 import time
+import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -79,6 +82,8 @@ class HubModel:
     # True if it needs an 80 GB GPU: weights plus working memory at its full size don't fit in
     # an L40S's 48 GB. Such image models run on LargeImageGenerator.
     large: bool = False
+    # The LoRA family (see LORA_FAMILIES) whose Civitai LoRAs fit this model; None: no LoRAs.
+    lora_family: str | None = None
 
 
 HUB_MODELS = {
@@ -104,6 +109,7 @@ HUB_MODELS = {
         repo="Tongyi-MAI/Z-Image-Turbo", revision="f332072aa78be7aecdf3ee76d5c247082da564a6",
         pipeline="ZImagePipeline", kind="image",
         settings={"num_inference_steps": 9, "guidance_scale": 0.0},  # 9 steps = 8 model passes
+        lora_family="zimageturbo",
     ),
     # ERNIE-Image Turbo (Baidu, Apr 2026): rewrites short prompts with its own prompt
     # enhancer ("pe") before drawing. Apache 2.0.
@@ -118,6 +124,7 @@ HUB_MODELS = {
         pipeline="Flux2KleinPipeline", kind="image",
         settings={"num_inference_steps": 4, "guidance_scale": 1.0},
         skip=("flux-2-klein-4b.safetensors",),  # single-file copy of the transformer folder
+        lora_family="flux2-klein-4b",
     ),
     # ---- Video: 5-second clips with sound ----
     # LTX-2.3 distilled (Lightricks, Mar 2026, packaged by the diffusers team): 8 steps.
@@ -181,7 +188,7 @@ app = modal.App(APP_NAME)
 # Container images
 # --------------------------------------------------------------------------------------------
 
-# Furry worker. Left exactly as it was, so the furry models keep working as before.
+# Furry worker. peft lets diffusers load LoRAs.
 gpu_image = (
     modal.Image.debian_slim(python_version="3.12")
     .pip_install(
@@ -191,6 +198,7 @@ gpu_image = (
         "accelerate==1.16.0",
         "safetensors==0.8.0",
         "pillow==13.0.0",
+        "peft==0.22.0",
     )
     # Long prompts and (word:1.2) weights; see prompt_encoding.py.
     .add_local_file(Path(__file__).parent / "prompt_encoding.py", "/root/prompt_encoding.py")
@@ -208,6 +216,7 @@ hub_image = (
         "safetensors==0.8.0",
         "pillow==13.0.0",
         "av==19.1.0",           # writes MP4 files with H.264 video and AAC sound
+        "peft==0.22.0",         # lets diffusers load LoRAs
     )
 )
 
@@ -380,6 +389,166 @@ def download_models(models: str = "all"):
 
 
 # --------------------------------------------------------------------------------------------
+# LoRAs: small add-on files from Civitai that teach a model a character, style or concept.
+# The furry checkpoints and two Normal models take them. Each is downloaded the first time
+# it's used and kept in the volume, so later images don't wait for it.
+# --------------------------------------------------------------------------------------------
+
+LORA_DIR = MODELS_DIR / "loras"
+MAX_LORAS = 5                 # per image
+
+# Which Civitai LoRAs fit which models. A LoRA's AIR id names its ecosystem
+# ("urn:air:<ecosystem>:lora:..."); where one ecosystem covers models of different sizes, its
+# base model must match too. The furry checkpoints take the "sdxl" family; Normal models name
+# theirs in HubModel.lora_family.
+LORA_FAMILIES = {
+    "sdxl": ("sdxl", None),                                  # SDXL, Pony, Illustrious, NoobAI...
+    "zimageturbo": ("zimageturbo", {"ZImageTurbo"}),
+    "flux2-klein-4b": ("flux2", {"Flux.2 Klein 4B"}),        # not the bigger FLUX.2 models
+}
+MAX_LORA_MB = 1500            # a bigger file isn't a LoRA (or isn't worth the wait)
+LORA_TYPES = {"LORA", "LoCon", "DoRA"}  # Civitai's names for LoRA-style add-ons
+LORAS_KEPT_ON_GPU = 8         # a warm GPU keeps this many loaded before dropping the oldest
+
+
+class LoraError(ValueError):
+    """A LoRA that can't be used; the message is shown in the app as it is."""
+
+
+def lora_path(version_id: int, family: str) -> Path:
+    """Where a LoRA is kept: in a folder per family, so a file is only ever used with its kind of model."""
+    return LORA_DIR / family / f"{version_id}.safetensors"
+
+
+def lora_family_of(air: str, base_model: str) -> str | None:
+    """The family (LORA_FAMILIES key) of a Civitai LoRA, from its AIR id and base model."""
+    ecosystem = air.split(":")[2] if air.count(":") >= 3 else ""
+    for family, (family_ecosystem, base_models) in LORA_FAMILIES.items():
+        if ecosystem == family_ecosystem and (base_models is None or base_model in base_models):
+            return family
+    return None
+
+
+def lora_family_for(model_id: str) -> str | None:
+    """The LoRA family a model takes, or None if it takes no LoRAs."""
+    if model_id in CHECKPOINTS:
+        return "sdxl"
+    return HUB_MODELS[model_id].lora_family
+
+
+def civitai_request(url: str) -> urllib.request.Request:
+    """A request to Civitai with the token (needed for some files), sent in a header, not the URL."""
+    headers = {"User-Agent": "gpu-image-modal"}
+    if token := os.environ.get("CIVITAI_TOKEN"):
+        headers["Authorization"] = f"Bearer {token}"
+    return urllib.request.Request(url, headers=headers)
+
+
+def civitai_version_info(version_id: int) -> dict:
+    """A LoRA version's details from Civitai's public API, or a LoraError the app can show."""
+    url = f"https://civitai.com/api/v1/model-versions/{version_id}"
+    try:
+        with urllib.request.urlopen(civitai_request(url), timeout=30) as response:
+            return json.load(response)
+    except urllib.error.HTTPError as error:
+        if error.code == 404:
+            raise LoraError(f"Civitai has no LoRA version {version_id} (it may have been removed).") from None
+        raise LoraError(f"Civitai couldn't look up LoRA version {version_id} (HTTP {error.code}). Try again shortly.") from None
+    except (urllib.error.URLError, TimeoutError):
+        raise LoraError("Couldn't reach Civitai to fetch a LoRA. Try again shortly.") from None
+
+
+def fetch_lora(version_id: int, family: str) -> Path:
+    """
+    Returns the LoRA's file in the volume, downloading it first if needed. Before downloading,
+    checks on Civitai that it's a LoRA of the given family (see LORA_FAMILIES) that its author
+    lets people download.
+    """
+    path = lora_path(version_id, family)
+    if path.exists():
+        return path
+
+    info = civitai_version_info(version_id)
+    model = info.get("model") or {}
+    name = model.get("name") or f"LoRA version {version_id}"
+    if model.get("type") not in LORA_TYPES:
+        raise LoraError(f"\"{name}\" isn't a LoRA (Civitai lists it as {model.get('type')}).")
+    if lora_family_of(str(info.get("air", "")), str(info.get("baseModel", ""))) != family:
+        raise LoraError(f"\"{name}\" is made for {info.get('baseModel')}, so it won't work with this model.")
+    if info.get("usageControl", "Download") != "Download":
+        raise LoraError(f"\"{name}\" can only be used on Civitai's own generator: its author doesn't allow downloads.")
+    files = [f for f in info.get("files", [])
+             if f.get("type") == "Model" and (f.get("metadata") or {}).get("format") == "SafeTensor"]
+    if not files:
+        raise LoraError(f"\"{name}\" has no .safetensors file to download.")
+    file = next((f for f in files if f.get("primary")), files[0])
+    if file.get("sizeKB", 0) > MAX_LORA_MB * 1024:
+        raise LoraError(f"\"{name}\" is {file['sizeKB'] / 1024:.0f} MB, too big for a LoRA.")
+
+    # Downloaded to a temporary name first, so a broken download is never taken for the file.
+    path.parent.mkdir(parents=True, exist_ok=True)
+    partial = path.with_name(f"{version_id}.{secrets.token_hex(4)}.part")
+    limit = MAX_LORA_MB * 1024 * 1024
+    try:
+        with urllib.request.urlopen(civitai_request(file["downloadUrl"]), timeout=60) as response, \
+                open(partial, "wb") as out:
+            while chunk := response.read(8 * 1024 * 1024):
+                out.write(chunk)
+                if out.tell() > limit:
+                    raise LoraError(f"\"{name}\" is bigger than {MAX_LORA_MB} MB, too big for a LoRA.")
+        partial.rename(path)
+    except urllib.error.HTTPError as error:
+        raise LoraError(f"Civitai refused to send \"{name}\" (HTTP {error.code}). It may need you to "
+                        "accept its terms on its Civitai page, or the CIVITAI_TOKEN secret may be out of date.") from None
+    except (urllib.error.URLError, TimeoutError):
+        raise LoraError(f"The download of \"{name}\" from Civitai broke off. Try again.") from None
+    finally:
+        partial.unlink(missing_ok=True)  # still there only if the download failed
+    models_volume.commit()  # so the other workers find it too
+    return path
+
+
+def apply_loras(pipe, loaded: list[str], loras: list[dict], family: str):
+    """
+    Makes exactly these LoRAs ({"version_id", "strength"}) apply to the pipeline's next image;
+    an empty list turns LoRAs off. `loaded` is the worker's list of adapter names on the GPU,
+    least recently used first: LoRAs stay loaded for later images, up to LORAS_KEPT_ON_GPU.
+    """
+    if not loras:
+        if loaded:
+            pipe.disable_lora()
+        return
+
+    names = []
+    for lora in loras:
+        name = f"lora_{lora['version_id']}"
+        if name in loaded:
+            loaded.remove(name)
+        else:
+            path = fetch_lora(lora["version_id"], family)
+            try:
+                pipe.load_lora_weights(str(path), adapter_name=name)
+            except Exception as error:
+                try:
+                    pipe.delete_adapters(name)  # drop anything half-loaded
+                except Exception:
+                    pass
+                raise LoraError(f"LoRA version {lora['version_id']} couldn't be loaded "
+                                f"(its file format isn't supported): {error}") from None
+        loaded.append(name)  # now the most recently used
+        names.append(name)
+
+    # Keep only the most recently used few, so GPU memory doesn't fill up.
+    stale = [n for n in loaded[:-LORAS_KEPT_ON_GPU] if n not in names]
+    if stale:
+        pipe.delete_adapters(stale)
+        loaded[:] = [n for n in loaded if n not in stale]
+
+    pipe.enable_lora()
+    pipe.set_adapters(names, adapter_weights=[lora["strength"] for lora in loras])
+
+
+# --------------------------------------------------------------------------------------------
 # Furry worker: Stable Diffusion XL checkpoints
 # --------------------------------------------------------------------------------------------
 
@@ -394,6 +563,7 @@ def download_models(models: str = "all"):
     max_containers=1,
     # Saves the container after loading the model into memory, so later cold starts skip that.
     enable_memory_snapshot=True,
+    secrets=[modal.Secret.from_name("gpu-image-civitai")],  # to download LoRAs
 )
 class Generator:
     model_id: str = modal.parameter(default=DEFAULT_MODEL)
@@ -416,6 +586,8 @@ class Generator:
             self.pipe.scheduler.config, timestep_spacing="linspace",
         )
         self.pipe.set_progress_bar_config(disable=True)  # keeps the logs readable
+        # LoRA adapter names loaded on the GPU, least recently used first.
+        self.loaded_loras: list[str] = []
 
     @modal.enter(snap=False)
     def move_to_gpu(self):
@@ -424,7 +596,7 @@ class Generator:
 
     @modal.method()
     def generate(self, prompt: str, negative_prompt: str, width: int, height: int,
-                 steps: int, guidance: float, seed: int) -> dict:
+                 steps: int, guidance: float, seed: int, loras: list | None = None) -> dict:
         import sys
 
         import torch
@@ -435,6 +607,8 @@ class Generator:
         from prompt_encoding import encode_prompts
 
         call_id = modal.current_function_call_id()
+        # Before encoding the prompt: a LoRA can change the text encoders too.
+        apply_loras(self.pipe, self.loaded_loras, loras or [], "sdxl")
         report_step = progress_reporter(call_id, steps)
 
         # The whole prompt, however long, with (word:1.2) weights, read from the text encoders'
@@ -473,6 +647,7 @@ IMAGE_WORKER_OPTIONS = dict(
     # The snapshot holds the model in CPU memory (up to ~33 GB), so reserve room for it.
     memory=48 * 1024,
     enable_memory_snapshot=True,
+    secrets=[modal.Secret.from_name("gpu-image-civitai")],  # to download LoRAs
 )
 
 
@@ -486,6 +661,7 @@ class HubImageWorker:
         """Runs once, then is captured in the snapshot: read the model into CPU memory."""
         quiet_libraries()
         self.pipe = load_hub_pipeline(self.model_id)
+        self.loaded_loras: list[str] = []  # LoRA adapter names on the GPU, least recently used first
 
     @modal.enter(snap=False)
     def move_to_gpu(self):
@@ -493,10 +669,15 @@ class HubImageWorker:
         self.pipe.to("cuda")
 
     @modal.method()
-    def generate(self, prompt: str, width: int, height: int, steps: int, seed: int) -> dict:
+    def generate(self, prompt: str, width: int, height: int, steps: int, seed: int,
+                 loras: list | None = None) -> dict:
         import torch
 
         spec = HUB_MODELS[self.model_id]
+        if spec.lora_family:
+            apply_loras(self.pipe, self.loaded_loras, loras or [], spec.lora_family)
+        elif loras:
+            raise LoraError("This model doesn't take LoRAs.")
         args = dict(spec.settings)
         if spec.user_steps:
             args["num_inference_steps"] = steps
@@ -672,6 +853,10 @@ def api():
         if not secrets.compare_digest(authorization.encode(), expected.encode()):
             raise HTTPException(status_code=401, detail="Wrong or missing app key.")
 
+    class LoraChoice(BaseModel):
+        version_id: int = Field(ge=1, le=10**10)          # Civitai model version id
+        strength: float = Field(default=1.0, ge=-2, le=3)
+
     class GenerateRequest(BaseModel):
         prompt: str = Field(min_length=1, max_length=4000)
         negative_prompt: str = Field(default="", max_length=4000)  # furry models only
@@ -681,6 +866,7 @@ def api():
         steps: int = Field(default=28, ge=1, le=60)
         guidance: float = Field(default=5.5, ge=0, le=20)  # furry models only
         seed: int = Field(default=0, ge=0, le=2**32 - 1)
+        loras: list[LoraChoice] = Field(default_factory=list, max_length=MAX_LORAS)  # furry models only
 
     def is_downloaded(model_id: str) -> bool:
         """Whether the model is in the volume. Re-reads the volume only when it seems missing."""
@@ -718,13 +904,19 @@ def api():
         check_size(model_id, request.width, request.height)
 
         kind = worker_kind(model_id)
+        if request.loras and not lora_family_for(model_id):
+            raise HTTPException(status_code=400, detail=f"'{model_id}' doesn't take LoRAs.")
+        # The same LoRA twice would be loaded once anyway: keep the first.
+        loras = list({lora.version_id: lora.model_dump() for lora in reversed(request.loras)}.values())[::-1]
+
         common = {"prompt": request.prompt, "width": request.width, "height": request.height, "seed": request.seed}
         if kind == "furry":
             call = Generator(model_id=model_id).generate.spawn(
-                negative_prompt=request.negative_prompt, steps=request.steps, guidance=request.guidance, **common)
+                negative_prompt=request.negative_prompt, steps=request.steps, guidance=request.guidance,
+                loras=loras, **common)
         elif kind == "image":
             worker = LargeImageGenerator if HUB_MODELS[model_id].large else ImageGenerator
-            call = worker(model_id=model_id).generate.spawn(steps=request.steps, **common)
+            call = worker(model_id=model_id).generate.spawn(steps=request.steps, loras=loras, **common)
         else:
             call = VideoGenerator(model_id=model_id).generate.spawn(**common)
         return {"call_id": call.object_id}
@@ -765,11 +957,21 @@ SMOKE_SIZES = {"furry": (1024, 1024), "image": (2048, 2048), "video": (960, 544)
 
 
 @app.local_entrypoint()
-def smoke_test(models: str = "normal,video", out_dir: str = "smoke-test"):
+def smoke_test(models: str = "normal,video", out_dir: str = "smoke-test", loras: str = ""):
     """
     Makes one test output per model on the deployed service and saves it to `out_dir`, printing
     how long each took (the first call after a deploy includes loading the model).
+    `loras` adds LoRAs: Civitai version ids with optional strengths, e.g. "123456:0.8,789012".
+    Each model gets the ones made for its family (see LORA_FAMILIES), looked up on Civitai.
     """
+    loras_by_family: dict[str, list[dict]] = {}
+    for item in filter(None, (part.strip() for part in loras.split(","))):
+        version_id, _, strength = item.partition(":")
+        info = civitai_version_info(int(version_id))
+        family = lora_family_of(str(info.get("air", "")), str(info.get("baseModel", "")))
+        print(f"LoRA {version_id}: {info.get('baseModel')} -> {family or 'no model here takes it'}")
+        loras_by_family.setdefault(family, []).append(
+            {"version_id": int(version_id), "strength": float(strength or 1.0)})
     Path(out_dir).mkdir(exist_ok=True)
     failures = 0
     for model_id in resolve_models(models):
@@ -779,10 +981,11 @@ def smoke_test(models: str = "normal,video", out_dir: str = "smoke-test"):
         worker = modal.Cls.from_name(APP_NAME, worker_name(model_id))(model_id=model_id)
         started = time.monotonic()
         try:
+            model_loras = loras_by_family.get(lora_family_for(model_id), []) if kind != "video" else []
             if kind == "furry":
-                output = worker.generate.remote(negative_prompt="", steps=28, guidance=5.5, **args)
+                output = worker.generate.remote(negative_prompt="", steps=28, guidance=5.5, loras=model_loras, **args)
             elif kind == "image":
-                output = worker.generate.remote(steps=40, **args)
+                output = worker.generate.remote(steps=40, loras=model_loras, **args)
             else:
                 output = worker.generate.remote(**args)
         except Exception as error:
@@ -794,6 +997,7 @@ def smoke_test(models: str = "normal,video", out_dir: str = "smoke-test"):
             if key in output:
                 Path(out_dir, f"{model_id}.{extension}").write_bytes(base64.b64decode(output[key]))
         size_mb = len(output.get("video") or output.get("image") or "") * 3 / 4 / 1e6
-        print(f"{model_id}: OK in {seconds:.0f} s ({size_mb:.1f} MB)")
+        with_loras = f", {len(model_loras)} LoRA(s)" if model_loras else ""
+        print(f"{model_id}: OK in {seconds:.0f} s ({size_mb:.1f} MB{with_loras})")
     if failures:
         raise SystemExit(f"{failures} model(s) failed.")

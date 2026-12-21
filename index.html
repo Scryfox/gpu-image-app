@@ -180,6 +180,21 @@
   .style-picker { display: grid; gap: 6px; }
   .style-picker .btn { justify-self: start; }
   .style-picker .hint { margin: 0; overflow-wrap: anywhere; }
+  /* ---------- LoRAs ---------- */
+  .lora-box summary { gap: 8px; }
+  .lora-box summary .hint { font-weight: 400; }
+  .lora-body { display: grid; gap: 10px; padding-bottom: 14px; }
+  .lora-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+  .lora { display: grid; gap: 6px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
+  .lora-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .lora-head .check { min-height: 36px; overflow-wrap: anywhere; }
+  .lora-strength { display: grid; grid-template-columns: 7.5em 1fr; align-items: center; gap: 8px; font-weight: 500; font-size: 14px; }
+  .lora-strength input { width: 100%; accent-color: var(--accent); }
+  .lora-words { display: flex; flex-wrap: wrap; gap: 6px; }
+  .word-chip {
+    max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer;
+    min-height: 32px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--bg); font-size: 14px;
+  }
   /* ---------- Saved prompts ---------- */
   .prompt-tools { display: flex; gap: 8px; flex-wrap: wrap; margin-top: -4px; }
   .save-row, .saved-panel {
@@ -375,6 +390,22 @@
       <p class="hint" id="stylePreview" hidden></p>
       <button class="btn small" type="button" id="styleDeleteBtn" hidden>Delete this style</button>
     </div>
+    <!-- LoRAs (logic in loras.js): shown when the chosen model can use them. -->
+    <details class="lora-box" id="loraBox" hidden>
+      <summary>LoRAs <span class="hint" id="loraSummary"></span></summary>
+      <div class="lora-body">
+        <p class="hint" id="loraFits"></p>
+        <ul class="lora-list" id="loraList"></ul>
+        <p class="hint" id="loraEmpty">No LoRAs yet. Find one on <a href="https://civitai.com/models?types=LORA" target="_blank" rel="noopener">Civitai</a>, copy its page link and paste it here.</p>
+        <label for="loraLink">Add a LoRA</label>
+        <div class="key-row">
+          <input id="loraLink" type="url" inputmode="url" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="https://civitai.com/models/…">
+          <button class="btn" type="button" id="loraAddBtn">Add</button>
+        </div>
+        <p class="status" id="loraStatus" role="status" hidden></p>
+      </div>
+    </details>
+
     <div class="save-row" id="styleForm" hidden>
       <label for="styleName">Style name</label>
       <input id="styleName" type="text" maxlength="40" autocomplete="off" placeholder="e.g. My painterly look">
@@ -565,6 +596,7 @@
 <script src="providers.js"></script>
 <script src="saved-prompts.js"></script>
 <script src="styles.js"></script>
+<script src="loras.js"></script>
 <script src="swipe.js"></script>
 <script src="app.js"></script>
 </body>

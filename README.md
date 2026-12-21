@@ -79,6 +79,35 @@ of yours to get a **Delete this style** button. The chosen style is remembered, 
 saved prompts, shown under each image, and put back by **Reuse**. Your own styles live in
 this browser only.
 
+**LoRAs.** A LoRA is a small add-on file that teaches a model a style, a look or a concept.
+When the chosen model can use them, a **LoRAs** box appears under the Style menu:
+
+1. Find a LoRA on [Civitai](https://civitai.com/models?types=LORA) that's made for the model
+   you use (its page says "Base Model"), and copy the page's link.
+2. Open **LoRAs**, paste the link and tap **Add**. The app looks it up on Civitai and adds it,
+   turned on.
+3. Turn each LoRA on or off with its tick box and set its **strength** (1 is normal, lower is
+   subtler, below 0 works against it). If it lists **trigger words**, tap one to add it to
+   your prompt: most LoRAs only work when their word is in the prompt.
+
+Which models take which LoRAs:
+
+| Models | LoRAs made for (Civitai "Base Model") | Runs on |
+|---|---|---|
+| All Furry models | SDXL 1.0, Pony, Illustrious or NoobAI | Civitai or Modal |
+| Normal: Z-Image Turbo | ZImageTurbo | Modal |
+| Normal: FLUX.2 klein 4B | Flux.2 Klein 4B (not other FLUX.2 models) | Modal |
+
+The other Normal models and the Video models don't take LoRAs, so the box hides for them. Up to
+5 LoRAs can be on at once per model. LoRAs that are on are sent with every image, shown under
+it, saved with saved prompts and put back by **Reuse**. The list lives in this browser only.
+
+On **Modal**, the service downloads each LoRA from Civitai the first time it's used (the first
+image with a new LoRA takes a few seconds longer) and keeps it for later. Some authors only allow
+their LoRA on Civitai's own generator: those work with the Civitai provider but not on Modal,
+and the app says so. A LoRA that needs you to accept its terms on Civitai first only downloads
+after you've done that with the account whose key is in the Modal service.
+
 No GPU is left running between images: you pay per image or per second of GPU time.
 
 ## Providers
@@ -186,6 +215,7 @@ and set a spending limit at the provider to be safe.
 | `providers.js` | All network code for Civitai, Modal, fal.ai, RunPod and Demo, behind one shared interface |
 | `saved-prompts.js` | Saved prompts: storage, the list, and backup export/import |
 | `styles.js` | The Style menu: built-in styles, your own styles, and the text they add |
+| `loras.js` | The LoRAs box: looking up Civitai links, your LoRA list, on/off and strength |
 | `swipe.js` | The sideways swipe gesture used to page through images |
 | `sw.js` | Service worker: offline start and home-screen install (caches only the app's own files) |
 | `manifest.webmanifest`, `icon*.png`, `icon.svg` | Home-screen name and icons |

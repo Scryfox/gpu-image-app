@@ -150,6 +150,10 @@
 
   details { border: 1px solid var(--line); border-radius: 12px; padding: 0 14px; }
   summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; font-weight: 600; }
+  /* ---------- Style picker ---------- */
+  .style-picker { display: grid; gap: 6px; }
+  .style-picker .btn { justify-self: start; }
+  .style-picker .hint { margin: 0; overflow-wrap: anywhere; }
   /* ---------- Saved prompts ---------- */
   .prompt-tools { display: flex; gap: 8px; flex-wrap: wrap; margin-top: -4px; }
   .save-row, .saved-panel {
@@ -311,6 +315,25 @@
       <p class="hint">Saved prompts are kept in this browser only. Export a backup before clearing Safari's data.</p>
     </section>
     <p class="status" id="savedStatus" role="status" hidden></p>
+
+    <!-- Style: text added to the end of the prompt (logic in styles.js) -->
+    <div class="style-picker">
+      <label for="styleSelect">Style</label>
+      <select id="styleSelect"></select>
+      <p class="hint" id="stylePreview" hidden></p>
+      <button class="btn small" type="button" id="styleDeleteBtn" hidden>Delete this style</button>
+    </div>
+    <div class="save-row" id="styleForm" hidden>
+      <label for="styleName">Style name</label>
+      <input id="styleName" type="text" maxlength="40" autocomplete="off" placeholder="e.g. My painterly look">
+      <label for="styleTextInput">Text to add to the end of the prompt</label>
+      <textarea id="styleTextInput" rows="2" maxlength="400" placeholder="e.g. oil painting, soft lighting, pastel colors"></textarea>
+      <div class="actions">
+        <button class="btn primary" type="button" id="styleSaveBtn">Save style</button>
+        <button class="btn" type="button" id="styleCancelBtn">Cancel</button>
+      </div>
+      <p class="status bad" id="styleStatus" role="status" hidden></p>
+    </div>
 
     <fieldset class="chips">
       <legend>Shape</legend>
@@ -486,6 +509,7 @@
 
 <script src="providers.js"></script>
 <script src="saved-prompts.js"></script>
+<script src="styles.js"></script>
 <script src="swipe.js"></script>
 <script src="app.js"></script>
 </body>

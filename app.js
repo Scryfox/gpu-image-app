@@ -26,6 +26,7 @@ const DEFAULT_SETTINGS = {
   runpodTemplate: RUNPOD_DEFAULT_TEMPLATE,
   imageCount: 1,          // images per Generate tap (the "Images" chips)
   modalCompareAll: false, // Modal: one image with each model per tap ("Every model")
+  styleId: '',            // the Style menu's choice (styles.js); '' means none
 };
 
 /** Most images one Generate tap can make. */
@@ -316,7 +317,8 @@ async function startGeneration() {
   }
   const provider = PROVIDERS[settings.provider];
   const options = modelOptions();
-  const plans = planJobs(provider, prompt);
+  const style = selectedStyle();
+  const plans = planJobs(provider, prompt, style);
   const count = plans.length;
 
   // Everything needed to finish these images later, even after the app is closed.
@@ -331,6 +333,7 @@ async function startGeneration() {
       prompt,
       negativePrompt: options.isCheckpoint ? el.negative.value.trim() : '',
       guidance: options.isCheckpoint && el.guidance.value ? plans[0].job.guidance : null,
+      style: style ? { id: style.id, name: style.name, text: style.text } : null,
     },
   };
 
@@ -392,7 +395,7 @@ async function startGeneration() {
  *    models can be compared. Each model brings its own quality tags, negative prompt and CFG.
  * Anything typed under Advanced (negative prompt, CFG, steps) applies to every image.
  */
-function planJobs(provider, prompt) {
+function planJobs(provider, prompt, style = null) {
   const { width, height } = selectedSize();
   const seedInput = parseInt(el.seed.value, 10);
   const randomSeed = () => Math.floor(Math.random() * 2 ** 31);
@@ -406,7 +409,9 @@ function planJobs(provider, prompt) {
     const addTags = options.isCheckpoint && el.useQualityTags.checked && options.qualityTags;
     return {
       // Quality tags go first: that's where tag-trained models weigh them most.
-      prompt: addTags ? `${options.qualityTags}, ${prompt}` : prompt,
+      // The chosen style's text goes at the end, after the user's own description.
+      prompt: [addTags ? options.qualityTags : '', prompt, style?.text ?? '']
+        .filter(Boolean).join(', '),
       negativePrompt: typedNegative || options.negative,
       guidance: Number.isFinite(typedGuidance) ? typedGuidance : options.guidance,
       width,
@@ -530,6 +535,7 @@ async function makeHistoryItem(provider, record, entry, report, signal, { timedF
     steps: job.steps,
     negativePrompt: display.negativePrompt,
     guidance: display.guidance,
+    style: display.style ?? null,    // { id, name, text } of the Style used, if any
     seed: result.seed ?? job.seed,
     seconds: timedFrom == null ? null : Math.round((Date.now() - timedFrom) / 1000),
     blob: downloaded.blob,           // null if only a link could be kept
@@ -653,6 +659,7 @@ function showItem(item) {
   el.note.textContent = [
     item.provider,
     item.model,
+    item.style ? `${item.style.name} style` : null,
     `${item.width}×${item.height}`,
     `seed ${item.seed}`,
     item.seconds != null ? `${item.seconds}s` : null,
@@ -755,6 +762,7 @@ function readPromptForm() {
     height,
     steps: Number.isFinite(steps) ? steps : null,
     guidance: Number.isFinite(guidance) ? guidance : null,
+    styleId: selectedStyle()?.id ?? '',
   };
 }
 
@@ -766,9 +774,21 @@ function fillPromptForm(entry) {
   el.guidance.value = entry.guidance ?? '';
   el.seed.value = '';
   updateSeedLock();
+  // Prompts saved before styles existed have no styleId: leave the current style alone.
+  if (entry.styleId !== undefined) restoreStyle(entry.styleId);
   const size = document.querySelector(`input[name="size"][value="${entry.width}x${entry.height}"]`);
   if (size) size.checked = true;
   el.prompt.focus();
+}
+
+/**
+ * Puts a remembered style back in the Style menu ('' = none). A style that has since
+ * been deleted can't be restored, so the menu goes to None and the user is told.
+ */
+function restoreStyle(styleId, styleName) {
+  if (selectStyle(styleId)) return;
+  selectStyle('');
+  showError(`The style${styleName ? ` "${styleName}"` : ''} was deleted, so no style is chosen now.`);
 }
 
 /**
@@ -782,6 +802,7 @@ function reuseCurrent() {
   updateSeedLock();
   el.negative.value = currentItem.negativePrompt ?? '';
   el.guidance.value = currentItem.guidance ?? '';
+  restoreStyle(currentItem.style?.id ?? '', currentItem.style?.name);
   const size = document.querySelector(`input[name="size"][value="${currentItem.width}x${currentItem.height}"]`);
   if (size) size.checked = true;
   el.prompt.focus();
@@ -1105,6 +1126,10 @@ async function init() {
   populateModelList();
   bindEvents();
   initSavedPrompts({ readForm: readPromptForm, fillForm: fillPromptForm });
+  initStyles({
+    selectedId: settings.styleId,
+    onSelect: styleId => { settings.styleId = styleId; saveSettings(settings); },
+  });
   updateProviderLine();
   showImageCount(settings.imageCount ?? 1);
   updateSeedLock(); // the browser may restore a typed seed after a reload

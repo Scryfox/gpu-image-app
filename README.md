@@ -44,6 +44,14 @@ an existing name replaces that prompt. Saved prompts live in this browser only, 
 **Export backup** (share sheet → Save to Files) before clearing Safari's website data, and
 **Import backup** to restore them, also on another device.
 
+**Style.** The **Style** menu under the saved-prompt buttons adds a piece of text to the end of
+your prompt, e.g. *Watercolor* adds "watercolor (medium), traditional media, soft colors, paper
+texture". The text is shown under the menu. It works with every model and service, including
+"Every model". Pick **＋ New style…** to make your own (a name and the text to add); select one
+of yours to get a **Delete this style** button. The chosen style is remembered, saved with
+saved prompts, shown under each image, and put back by **Reuse prompt**. Your own styles live in
+this browser only.
+
 No GPU is left running between images: you pay per image or per second of GPU time.
 
 ## Providers
@@ -126,6 +134,7 @@ and set a spending limit at the provider to be safe.
 | `app.js` | Screen logic: settings, the generate flow, progress, saving, history |
 | `providers.js` | All network code for Civitai, Modal, fal.ai, RunPod and Demo, behind one shared interface |
 | `saved-prompts.js` | Saved prompts: storage, the list, and backup export/import |
+| `styles.js` | The Style menu: built-in styles, your own styles, and the text they add |
 | `swipe.js` | The sideways swipe gesture used to page through images |
 | `sw.js` | Service worker: offline start and home-screen install (caches only the app's own files) |
 | `manifest.webmanifest`, `icon*.png`, `icon.svg` | Home-screen name and icons |

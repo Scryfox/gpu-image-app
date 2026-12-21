@@ -3,7 +3,8 @@
  * and backup files (export / import).
  *
  * A saved prompt holds what's needed to set the form up again:
- *   { id, name, prompt, negativePrompt, width, height, steps, guidance, savedAt }
+ *   { id, name, prompt, negativePrompt, width, height, steps, guidance, styleId?, savedAt }
+ * styleId is the Style menu's choice ('' = none); prompts saved before styles existed have none.
  * The seed isn't kept, so each use makes a new image.
  *
  * app.js connects this to the form by calling initSavedPrompts({ readForm, fillForm }).
@@ -71,6 +72,7 @@ function cleanEntry(p) {
     height: num(p.height) ?? 1024,
     steps: num(p.steps),
     guidance: num(p.guidance),
+    ...(typeof p.styleId === 'string' ? { styleId: p.styleId } : {}),
     savedAt: num(p.savedAt) ?? Date.now(),
   };
 }
@@ -104,7 +106,7 @@ function localDateStamp() {
 
 /**
  * Wires up the saved-prompts controls.
- *   readForm() -> { prompt, negativePrompt, width, height, steps, guidance } from the form
+ *   readForm() -> { prompt, negativePrompt, width, height, steps, guidance, styleId } from the form
  *   fillForm(entry) puts a saved prompt back into the form
  */
 function initSavedPrompts({ readForm, fillForm }) {

@@ -122,6 +122,9 @@ const $ = id => document.getElementById(id);
 const el = {
   form: $('genForm'),
   prompt: $('prompt'),
+  modelRow: $('modelRow'),
+  modelLabel: $('modelLabel'),
+  modelSelect: $('modelSelect'),
   countHint: $('countHint'),
   steps: $('steps'),
   seed: $('seed'),
@@ -812,7 +815,42 @@ function modelOptions() {
 }
 
 /** Refreshes the line under Generate and the Advanced fields for the chosen model. */
+/*
+ * The main page's model switcher. Each provider with a model list, and the setting that
+ * holds its choice (the same one the Settings dialog edits). RunPod and Demo have none.
+ */
+const MODEL_CHOICES = {
+  civitai: { models: () => CIVITAI_MODELS, settingKey: 'civitaiModel' },
+  modal: { models: () => MODAL_MODELS, settingKey: 'modalModel' },
+  fal: { models: () => FAL_MODELS, settingKey: 'falModel' },
+};
+
+/** Fills the switcher for the current provider and selects the saved model. */
+function updateModelSwitcher() {
+  const choice = MODEL_CHOICES[settings.provider];
+  el.modelRow.hidden = !choice;
+  if (!choice) return;
+  el.modelLabel.textContent = `Model (${PROVIDERS[settings.provider].label})`;
+  el.modelSelect.replaceChildren(...choice.models().map(model => new Option(
+    // The Settings label says "set below"; here the link lives in Settings.
+    model.id === 'custom' ? 'Other Civitai model (link in Settings)' : model.label, model.id)));
+  el.modelSelect.value = settings[choice.settingKey];
+  if (el.modelSelect.selectedIndex < 0) el.modelSelect.selectedIndex = 0; // saved id no longer listed
+}
+
+/** Saves the model picked on the main page. */
+function switchModel() {
+  const choice = MODEL_CHOICES[settings.provider];
+  if (!choice) return;
+  settings[choice.settingKey] = el.modelSelect.value;
+  saveSettings(settings);
+  updateProviderLine();
+  // "Other Civitai model" needs a link: open Settings if there isn't one yet.
+  if (el.modelSelect.value === 'custom' && !settings.civitaiCustomModel) openSettings();
+}
+
 function updateProviderLine() {
+  updateModelSwitcher(); // keeps the main page's switcher in step with Settings
   const provider = PROVIDERS[settings.provider];
   const options = modelOptions();
   el.providerLine.textContent = `Using ${provider.describe(settings)}`;
@@ -967,6 +1005,7 @@ function bindEvents() {
   el.sRunpodTemplate.addEventListener('input', () => el.sRunpodTemplate.setCustomValidity(''));
   el.resetTemplate.addEventListener('click', () => { el.sRunpodTemplate.value = RUNPOD_DEFAULT_TEMPLATE; });
   el.clearHistory.addEventListener('click', clearAllHistory);
+  el.modelSelect.addEventListener('change', switchModel);
   el.seed.addEventListener('input', updateSeedLock);
   el.randomSeed.addEventListener('click', () => { el.seed.value = ''; updateSeedLock(); });
   document.querySelectorAll('input[name="count"]').forEach(input => {

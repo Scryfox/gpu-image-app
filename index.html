@@ -267,8 +267,24 @@
 
   <!-- What to generate -->
   <form id="genForm" novalidate>
+    <!-- Quick model switcher for the current provider (same choice as in Settings). -->
+    <div class="field" id="modelRow" hidden>
+      <label for="modelSelect" id="modelLabel">Model</label>
+      <select id="modelSelect"></select>
+    </div>
+
     <label for="prompt">Describe the image</label>
     <textarea id="prompt" rows="3" placeholder="fox, anthro, explorer outfit, jungle ruins, sunbeams" enterkeyhint="go"></textarea>
+
+    <!-- Generate sits right under the prompt; the options below are remembered between images. -->
+    <!-- Shown whenever a seed is typed in, so a fixed seed is never hidden inside Advanced. -->
+    <div class="seed-lock" id="seedLock" hidden>
+      <span>Seed fixed at <b id="seedLockValue"></b>: every image uses it.</span>
+      <button class="btn small" id="randomSeedBtn" type="button">Make random</button>
+    </div>
+
+    <button class="btn primary big" id="generateBtn" type="submit">Generate</button>
+    <p class="provider-line" id="providerLine"></p>
 
     <!-- Saved prompts (logic in saved-prompts.js) -->
     <div class="prompt-tools">
@@ -345,14 +361,6 @@
       <p class="hint tag-tip" data-checkpoint-only>Tip: these models understand e621-style tags best, e.g. "wolf, anthro, male, red scarf, snowy forest, night".</p>
     </details>
 
-    <!-- Shown whenever a seed is typed in, so a fixed seed is never hidden inside Advanced. -->
-    <div class="seed-lock" id="seedLock" hidden>
-      <span>Seed fixed at <b id="seedLockValue"></b>: every image uses it.</span>
-      <button class="btn small" id="randomSeedBtn" type="button">Make random</button>
-    </div>
-
-    <button class="btn primary big" id="generateBtn" type="submit">Generate</button>
-    <p class="provider-line" id="providerLine"></p>
   </form>
 
   <!-- Earlier images, saved on this phone -->

@@ -11,7 +11,7 @@ on:
     inputs:
       models:
         description: 'Models to download: comma-separated ids, or "all"'
-        default: lox-furry-land-v5
+        default: all
         required: true
 
 permissions:

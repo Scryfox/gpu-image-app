@@ -33,9 +33,9 @@ https://github.com/Scryfox/gpu-image-app/settings/secrets/actions and tap
 | `APP_KEY` | the key you copied in step 3 |
 
 **5. Deploy.** Open https://github.com/Scryfox/gpu-image-app/actions, choose
-**Deploy GPU service to Modal**, tap **Run workflow**. The models box defaults to
-`lox-furry-land-v5`; enter `all` to also get Nova Furry XL and Indigo Furry Mix (about 7 GB
-each). The first run takes roughly 10 minutes, mostly downloading the model.
+**Deploy GPU service to Modal**, tap **Run workflow**. The models box defaults to `all`:
+Lox's Furry Land, Nova Furry XL and Indigo Furry Mix (about 7 GB each). Models already
+downloaded are skipped. The first run takes roughly 10 minutes, mostly downloading.
 
 **6. Connect the app.** When the run finishes, open it: the summary shows an address like
 `https://yourname--gpu-image-api.us-east.modal.run` (the region part may differ). Paste it into the app under

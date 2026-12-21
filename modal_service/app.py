@@ -254,16 +254,30 @@ def api():
         guidance: float = Field(default=5.5, ge=1, le=20)
         seed: int = Field(default=0, ge=0, le=2**32 - 1)
 
+    def is_downloaded(model_id: str) -> bool:
+        """Whether the model's file is in the volume. Re-reads the volume only when it seems missing."""
+        path = MODELS_DIR / f"{model_id}.safetensors"
+        if path.exists():
+            return True
+        models_volume.reload()  # it may have been downloaded since this container started
+        return path.exists()
+
     @web.get("/models", dependencies=[Depends(check_key)])
     def list_models():
-        models_volume.reload()
-        installed = [m for m in CHECKPOINTS if (MODELS_DIR / f"{m}.safetensors").exists()]
+        installed = [m for m in CHECKPOINTS if is_downloaded(m)]
         return {"models": installed, "default": DEFAULT_MODEL}
 
     @web.post("/generate", dependencies=[Depends(check_key)])
     def generate(request: GenerateRequest):
         if request.model not in CHECKPOINTS:
             raise HTTPException(status_code=400, detail=f"Unknown model '{request.model}'.")
+        # Without this check a GPU would start, fail to find the file, and keep being retried.
+        if not is_downloaded(request.model):
+            raise HTTPException(
+                status_code=400,
+                detail=f"The model '{request.model}' isn't downloaded on your Modal service yet. "
+                       "Run the \"Deploy GPU service to Modal\" workflow with that model (or \"all\") in its models box.",
+            )
         call = Generator(model_id=request.model).generate.spawn(
             prompt=request.prompt,
             negative_prompt=request.negative_prompt,

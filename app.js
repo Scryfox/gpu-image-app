@@ -112,9 +112,17 @@ const History = {
     await this.run('readwrite', store => store.delete(id));
   },
 
-  async clear() {
-    if (!this.db) { this.memory = []; return; }
-    await this.run('readwrite', store => store.clear());
+  /** Deletes the items with these ids, in one go. */
+  async removeMany(ids) {
+    const doomed = new Set(ids);
+    if (!this.db) { this.memory = this.memory.filter(i => !doomed.has(i.id)); return; }
+    await new Promise((resolve, reject) => {
+      const transaction = this.db.transaction('images', 'readwrite');
+      const store = transaction.objectStore('images');
+      for (const id of doomed) store.delete(id);
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () => reject(transaction.error);
+    });
   },
 
   /** Newest first. */
@@ -133,6 +141,7 @@ const el = {
   form: $('genForm'),
   modeChips: $('modeChips'),
   modeHint: $('modeHint'),
+  modeNotice: $('modeNotice'),
   promptLabel: $('promptLabel'),
   prompt: $('prompt'),
   modelRow: $('modelRow'),
@@ -179,6 +188,7 @@ const el = {
   remove: $('deleteBtn'),
   note: $('resultNote'),
   historyGrid: $('historyGrid'),
+  historyTitle: $('historyTitle'),
   historyEmpty: $('historyEmpty'),
   // Settings dialog
   settingsBtn: $('settingsBtn'),
@@ -535,10 +545,15 @@ async function followJob(record, { resumed = false } = {}) {
           // Generation time is only meaningful if the app stayed open the whole way.
           timedFrom: resumed ? null : lastFinishedAt,
         });
-        // The newest item always goes on screen, even if an older one was being looked at.
+        // The newest item goes on screen, even if an older one was being looked at, unless
+        // another mode was opened meanwhile: then it waits in that mode's History.
         await History.add(item);
-        await renderHistory();
-        showItem(item);
+        if (itemMode(item) === currentMode()) {
+          await renderHistory();
+          showItem(item);
+        } else {
+          announceInOtherMode(item);
+        }
       } catch (err) {
         // Cancel and "still working, try later" end the whole batch (handled below).
         if (err.name === 'AbortError' || err.retryable) throw err;
@@ -985,7 +1000,45 @@ async function deleteCurrent() {
 /* History grid                                                        */
 /* ------------------------------------------------------------------ */
 
+/*
+ * Each mode has its own History: the grid, swiping and the "3 of 12" counter only cover
+ * the items of the mode that is open. historyItems holds those, newest first.
+ */
 let historyItems = [];
+let historyMode = null;     // the mode whose History is on screen
+let historyOpened = false;  // set once IndexedDB is open (see init)
+
+/** What each mode's History is called. */
+const HISTORY_NAMES = { furry: 'furry images', normal: 'normal images', video: 'videos' };
+
+/**
+ * The mode an item belongs to. Items saved before modes existed have none: they were furry
+ * images, except FLUX images from fal.ai or RunPod, which are normal ones.
+ */
+function itemMode(item) {
+  if (MODES[item.mode]) return item.mode;
+  if (item.kind === 'video') return 'video';
+  return [FalProvider.label, RunPodProvider.label].includes(item.provider) ? 'normal' : 'furry';
+}
+
+/** After the mode changes, shows that mode's History and its newest item (or nothing). */
+async function showModeHistory() {
+  const mode = currentMode();
+  if (!historyOpened || mode === historyMode) return;
+  historyMode = mode;
+  if (el.modeNotice.dataset.mode === mode) el.modeNotice.hidden = true; // its news is now on screen
+  await renderHistory();
+  if (historyMode !== mode) return; // switched again meanwhile: that switch shows its own
+  if (historyItems[0]) showItem(historyItems[0]); else clearPreview();
+}
+
+/** Something finished for a mode that isn't open: say where it went. */
+function announceInOtherMode(item) {
+  const mode = itemMode(item);
+  el.modeNotice.textContent = `Your new ${MODES[mode].noun} is ready in ${MODES[mode].label}: tap ${MODES[mode].label} above to see it.`;
+  el.modeNotice.dataset.mode = mode;
+  el.modeNotice.hidden = false;
+}
 
 /** "Delete all (N)" in the History heading; hidden when there's nothing to delete. */
 function updateClearHistoryButton() {
@@ -995,24 +1048,31 @@ function updateClearHistoryButton() {
 }
 
 /**
- * Deletes every saved image from this device. The first tap only asks for
- * confirmation (native confirm() dialogs are clumsy on phones); a second tap
- * within 4 seconds deletes.
+ * Deletes every saved item of the open mode from this device (the other modes keep theirs).
+ * The first tap only asks for confirmation (native confirm() dialogs are clumsy on phones);
+ * a second tap within 4 seconds deletes.
  */
 async function clearAllHistory() {
   if (!el.clearHistory.dataset.armed) {
     el.clearHistory.dataset.armed = '1';
-    el.clearHistory.textContent = `Tap again to delete ${historyItems.length === 1 ? 'it' : `all ${historyItems.length}`}`;
+    const count = historyItems.length;
+    el.clearHistory.textContent = count === 1 ? 'Tap again to delete it'
+      : `Tap again to delete all ${count} ${HISTORY_NAMES[currentMode()]}`;
     setTimeout(() => { if (el.clearHistory.dataset.armed) updateClearHistoryButton(); }, 4000);
     return;
   }
-  await History.clear();
+  await History.removeMany(historyItems.map(item => item.id));
   clearPreview();
   await renderHistory();
 }
 
 async function renderHistory() {
-  historyItems = await History.all();
+  const mode = currentMode();
+  const allItems = await History.all();
+  if (currentMode() !== mode) return; // the mode changed while reading: a newer render follows
+  historyItems = allItems.filter(item => itemMode(item) === mode);
+  el.historyTitle.textContent = `${MODES[mode].label} history`;
+  el.historyEmpty.textContent = `${capitalize(HISTORY_NAMES[mode])} you make are kept here, on this device.`;
   // Free thumbnails of deleted items.
   for (const [id, url] of thumbUrls) {
     if (!historyItems.some(i => i.id === id)) { URL.revokeObjectURL(url); thumbUrls.delete(id); }
@@ -1201,6 +1261,7 @@ function updateProviderLine() {
   el.promptLabel.textContent = MODE_FORM_TEXT[mode].promptLabel;
   el.prompt.placeholder = MODE_FORM_TEXT[mode].placeholder;
 
+  showModeHistory(); // when the mode changed: that mode's History and newest item
   updateModelSwitcher(); // keeps the main page's switcher in step with Settings
   showImageCount(settings.imageCount ?? 1); // the count chips hide in "Every model" mode
   showSizeHint();
@@ -1433,8 +1494,8 @@ async function init() {
   showImageCount(settings.imageCount ?? 1);
   updateSeedLock(); // the browser may restore a typed seed after a reload
   await History.open();
-  await renderHistory();
-  if (historyItems[0]) showItem(historyItems[0]);
+  historyOpened = true;
+  await showModeHistory(); // the open mode's History, newest item on screen
 
   // Finish any image that was still being made when the app was last closed.
   resumePendingJob();

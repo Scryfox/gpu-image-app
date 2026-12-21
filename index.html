@@ -316,6 +316,8 @@
       <label><input type="radio" name="mode" value="video"><span>Video</span></label>
     </fieldset>
     <p class="hint" id="modeHint" hidden></p>
+    <!-- Shown when something finishes while another mode is open. -->
+    <p class="status" id="modeNotice" role="status" hidden></p>
 
     <!-- Quick model switcher for the current provider and mode (same choice as in Settings). -->
     <div class="field" id="modelRow" hidden>
@@ -435,10 +437,10 @@
 
   </form>
 
-  <!-- Earlier images, saved on this phone -->
+  <!-- Earlier images, saved on this phone. Each mode (Furry, Normal, Video) has its own. -->
   <section>
     <div class="section-head">
-      <h2>History</h2>
+      <h2 id="historyTitle">History</h2>
       <!-- Two taps to confirm; hidden while History is empty. -->
       <button class="btn danger small" type="button" id="clearHistoryBtn" hidden>Delete all</button>
     </div>

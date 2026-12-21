@@ -12,8 +12,12 @@ like an app.
   on your Modal service (or FLUX.1 on fal.ai).
 - **Video**: 5-second clips with sound (LTX-2.3, Kandinsky 6), on your Modal service.
 
-Each mode has its own model menu, and the app remembers your provider and model for each: tap
-Furry and you're back on the furry model you used last. If a mode needs a provider you haven't
+Each mode has its own model menu and its own History, and the app remembers your provider and
+model for each: tap Furry and you're back on the furry model you used last, with your furry
+images. Swiping, the "3 of 12" counter and **Delete all** only cover the open mode. If something
+finishes while another mode is open, it goes to its own mode's History and a note says where.
+(Images from before modes existed are sorted for you: FLUX images from fal.ai or RunPod go to
+Normal, the rest to Furry.) If a mode needs a provider you haven't
 set up yet (Video needs Modal), a note under the switch says so.
 
 ## How it works

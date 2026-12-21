@@ -124,6 +124,9 @@
   }
   .result .note { margin: 0; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
   .actions { display: flex; gap: 8px; flex-wrap: wrap; }
+  /* Save / Reuse / Delete under the image: one row of equal buttons, even on small phones. */
+  .result .actions { flex-wrap: nowrap; }
+  .result .actions .btn { flex: 1 1 0; padding-inline: 8px; white-space: nowrap; }
 
   /* ---------- Buttons ---------- */
   .btn {
@@ -298,9 +301,10 @@
     </div>
     <p class="note" id="resultNote"></p>
     <div class="actions">
-      <button class="btn primary" id="saveBtn" type="button">Save to phone</button>
-      <button class="btn" id="reuseBtn" type="button">Reuse prompt</button>
-      <button class="btn danger" id="deleteBtn" type="button">Delete</button>
+      <!-- Short labels keep the three on one line; screen readers hear the full names. -->
+      <button class="btn primary" id="saveBtn" type="button" aria-label="Save to phone">Save</button>
+      <button class="btn" id="reuseBtn" type="button" aria-label="Reuse prompt">Reuse</button>
+      <button class="btn danger" id="deleteBtn" type="button" aria-label="Delete this one">Delete</button>
     </div>
   </section>
 

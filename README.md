@@ -28,7 +28,7 @@ set up yet (Video needs Modal), a note under the switch says so.
    Cancel stops the job at the provider.
 3. **Downloading.** The finished image is downloaded and stored on the phone (IndexedDB), so
    it stays in History even after the provider's link expires.
-4. **Displaying.** The image is shown full width. **Save to phone** opens the share sheet
+4. **Displaying.** The image is shown full width. **Save** opens the share sheet
    ("Save Image" on iPhone, save to Photos/Files on Android).
 
 **You can close the app mid-generation.** The image is made on the provider's servers, so
@@ -56,7 +56,7 @@ about 540p for video. The size is shown under the Shape chips.
 
 **Videos.** A finished video plays on a loop, silently at first (phones only autoplay silent
 video): tap **Sound off** to hear it, **Pause** to stop it. Swipe between videos and images as
-usual; videos have a ▶ badge in History. **Save to phone** shares the MP4 ("Save Video" on
+usual; videos have a ▶ badge in History. **Save** shares the MP4 ("Save Video" on
 iPhone).
 
 **Swiping through images.** Images run oldest to newest, like a camera roll: swipe the big
@@ -76,7 +76,7 @@ your prompt, e.g. *Watercolor* adds "watercolor (medium), traditional media, sof
 texture". The text is shown under the menu. It works with every model and service, including
 "Every model". Pick **＋ New style…** to make your own (a name and the text to add); select one
 of yours to get a **Delete this style** button. The chosen style is remembered, saved with
-saved prompts, shown under each image, and put back by **Reuse prompt**. Your own styles live in
+saved prompts, shown under each image, and put back by **Reuse**. Your own styles live in
 this browser only.
 
 No GPU is left running between images: you pay per image or per second of GPU time.

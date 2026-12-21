@@ -35,8 +35,8 @@ results to compare; each is labelled with its model.
 **Swiping through images.** Images run oldest to newest, like a camera roll: swipe the big
 image right for older images and left for newer ones, or tap the ‹ › arrows (arrow keys work
 on a computer). The corner shows where you are, counted from the oldest, so the newest image
-is e.g. "12 of 12". Deleting an image moves on to the next one. While you're looking at an older
-image, newly finished ones go into History without pulling you away.
+is e.g. "12 of 12". Deleting an image moves on to the next one. Each newly finished image is
+shown as soon as it arrives.
 
 **Saved prompts.** Tap **Save prompt** under the description to keep it, with its shape,
 negative prompt, steps and CFG. Open **Saved prompts** and tap one to load it. Saving with

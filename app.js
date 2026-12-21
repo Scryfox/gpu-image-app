@@ -467,11 +467,10 @@ async function followJob(record, { resumed = false } = {}) {
           // Generation time is only meaningful if the app stayed open the whole way.
           timedFrom: resumed ? null : lastFinishedAt,
         });
-        // Show the new image, unless the user has paged back to an older one.
-        const wasShowingNewest = !currentItem || currentItem.id === historyItems[0]?.id;
+        // The newest image always goes on screen, even if an older one was being looked at.
         await History.add(item);
         await renderHistory();
-        if (wasShowingNewest) showItem(item);
+        showItem(item);
       } catch (err) {
         // Cancel and "still working, try later" end the whole batch (handled below).
         if (err.name === 'AbortError' || err.retryable) throw err;

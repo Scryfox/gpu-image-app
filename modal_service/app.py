@@ -39,6 +39,7 @@ import re
 import secrets
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -437,11 +438,24 @@ def lora_family_for(model_id: str) -> str | None:
 
 
 def civitai_request(url: str) -> urllib.request.Request:
-    """A request to Civitai with the token (needed for some files), sent in a header, not the URL."""
+    """An API request to Civitai, with the token (if any) in a header."""
     headers = {"User-Agent": "gpu-image-modal"}
     if token := os.environ.get("CIVITAI_TOKEN"):
         headers["Authorization"] = f"Bearer {token}"
     return urllib.request.Request(url, headers=headers)
+
+
+def civitai_download_request(download_url: str) -> urllib.request.Request:
+    """
+    A file download from Civitai. The token goes in the link, as for the checkpoints: Civitai
+    redirects downloads to its file storage, and a token sent as a header would be passed on
+    there too, which some of that storage refuses (HTTP 400). Error messages never show the link.
+    """
+    if token := os.environ.get("CIVITAI_TOKEN"):
+        parts = urllib.parse.urlsplit(download_url)
+        query = urllib.parse.urlencode(urllib.parse.parse_qsl(parts.query) + [("token", token)])
+        download_url = urllib.parse.urlunsplit(parts._replace(query=query))
+    return urllib.request.Request(download_url, headers={"User-Agent": "gpu-image-modal"})
 
 
 def civitai_version_info(version_id: int) -> dict:
@@ -490,7 +504,7 @@ def fetch_lora(version_id: int, family: str) -> Path:
     partial = path.with_name(f"{version_id}.{secrets.token_hex(4)}.part")
     limit = MAX_LORA_MB * 1024 * 1024
     try:
-        with urllib.request.urlopen(civitai_request(file["downloadUrl"]), timeout=60) as response, \
+        with urllib.request.urlopen(civitai_download_request(file["downloadUrl"]), timeout=60) as response, \
                 open(partial, "wb") as out:
             while chunk := response.read(8 * 1024 * 1024):
                 out.write(chunk)

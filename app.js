@@ -173,6 +173,7 @@ const el = {
   steps_: document.querySelectorAll('#progressSteps li'),
   actions: $('resultActions'),
   caption: $('resultCaption'),
+  captionToggle: $('captionToggle'),
   save: $('saveBtn'),
   reuse: $('reuseBtn'),
   remove: $('deleteBtn'),
@@ -748,7 +749,27 @@ function showItem(item) {
   ].filter(Boolean).join(' · ');
   if (!item.blob) el.note.textContent += ' · stored as a link only (it may expire)';
   el.actions.hidden = false;
+  collapseCaption(); // measured once the caption is on screen
   updatePaging();
+}
+
+/**
+ * Shows the prompt under the image as a single line, with "More" when it doesn't fit,
+ * so a long prompt doesn't push the buttons down.
+ */
+function collapseCaption() {
+  el.caption.classList.add('collapsed');
+  el.captionToggle.textContent = 'More';
+  el.captionToggle.setAttribute('aria-expanded', 'false');
+  el.captionToggle.hidden = el.caption.scrollWidth <= el.caption.clientWidth;
+}
+
+/** "More" shows the whole prompt; "Less" folds it back to one line. */
+function toggleCaption() {
+  const expand = el.caption.classList.contains('collapsed');
+  el.caption.classList.toggle('collapsed', !expand);
+  el.captionToggle.textContent = expand ? 'Less' : 'More';
+  el.captionToggle.setAttribute('aria-expanded', String(expand));
 }
 
 function clearPreview() {
@@ -1333,6 +1354,11 @@ function bindEvents() {
   el.cancel.addEventListener('click', cancelGeneration);
   el.save.addEventListener('click', saveCurrent);
   el.reuse.addEventListener('click', reuseCurrent);
+  el.captionToggle.addEventListener('click', toggleCaption);
+  // A turned phone has room for more of the prompt: check again whether "More" is needed.
+  addEventListener('resize', () => {
+    if (currentItem && el.caption.classList.contains('collapsed')) collapseCaption();
+  });
   el.remove.addEventListener('click', deleteCurrent);
 
   // Paging: swipe the image or video, tap the arrows, or use the arrow keys.

@@ -114,7 +114,14 @@
 
   /* ---------- Result actions ---------- */
   .result { display: grid; gap: 8px; }
-  .result .caption { margin: 0; }
+  /* The prompt under the image: one line until "More" is tapped. */
+  .caption-row { display: flex; align-items: baseline; gap: 8px; }
+  .result .caption { margin: 0; flex: 1; overflow-wrap: anywhere; }
+  .result .caption.collapsed { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .link-btn {
+    flex: none; min-height: 32px; padding: 4px 2px; border: 0; background: none;
+    color: var(--accent); font-weight: 600; font-size: 14px; cursor: pointer;
+  }
   .result .note { margin: 0; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
   .actions { display: flex; gap: 8px; flex-wrap: wrap; }
 
@@ -285,7 +292,10 @@
 
   <!-- About the image shown above -->
   <section class="result" id="resultActions" hidden>
-    <p class="caption" id="resultCaption"></p>
+    <div class="caption-row">
+      <p class="caption collapsed" id="resultCaption"></p>
+      <button class="link-btn" id="captionToggle" type="button" aria-expanded="false" aria-controls="resultCaption" hidden>More</button>
+    </div>
     <p class="note" id="resultNote"></p>
     <div class="actions">
       <button class="btn primary" id="saveBtn" type="button">Save to phone</button>

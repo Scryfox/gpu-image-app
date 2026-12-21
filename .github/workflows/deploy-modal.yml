@@ -1,16 +1,17 @@
-# Deploys the GPU service in modal_service/ to Modal.
+# Deploys the GPU service in modal_service/ to Modal, then downloads the models it runs.
 # Run it from GitHub: Actions tab -> "Deploy GPU service to Modal" -> Run workflow.
 # It needs four repository secrets (Settings -> Secrets and variables -> Actions):
 #   MODAL_TOKEN_ID, MODAL_TOKEN_SECRET  from modal.com -> Settings -> API Tokens
-#   CIVITAI_TOKEN                       your Civitai API key, to download the models
+#   CIVITAI_TOKEN                       your Civitai API key, to download the furry models
 #   APP_KEY                             the key the phone app uses (Settings -> Modal -> Generate)
+# The Normal and Video models come from Hugging Face and need no key.
 name: Deploy GPU service to Modal
 
 on:
   workflow_dispatch:
     inputs:
       models:
-        description: 'Models to download: comma-separated ids, or "all"'
+        description: 'Models to download: "all", "furry", "normal", "video", or model ids, comma-separated'
         default: all
         required: true
 
@@ -20,7 +21,9 @@ permissions:
 jobs:
   deploy:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # The first download of every model moves about 400 GB from Civitai and Hugging Face into
+    # Modal; it runs in parallel on Modal's side and usually takes well under an hour.
+    timeout-minutes: 240
     env:
       MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
       MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
@@ -56,13 +59,12 @@ jobs:
           modal secret create gpu-image-civitai "CIVITAI_TOKEN=$CIVITAI_TOKEN" --force
           modal secret create gpu-image-app-key "APP_KEY=$APP_KEY" --force
 
-      - name: Download models into Modal storage (skips ones already there)
-        env:
-          MODELS: ${{ inputs.models }}
-        run: modal run modal_service/app.py::download_models --models "$MODELS"
-
+      # Deploying first means the app's changes are live in a minute or two; models that are
+      # still downloading are refused with a clear message until they're in.
       - name: Deploy the service
-        run: modal deploy modal_service/app.py 2>&1 | tee deploy.log
+        run: |
+          set -o pipefail  # fail here if the deploy fails, not just when tee does
+          modal deploy modal_service/app.py 2>&1 | tee deploy.log
 
       - name: Show the address to paste into the app
         run: |
@@ -70,8 +72,22 @@ jobs:
           url=$(grep -oE 'https://[A-Za-z0-9-]+--gpu-image-api(\.[a-z0-9-]+)?\.modal\.run' deploy.log | head -1)
           echo "Service address: $url"
           {
-            echo "## Done"
+            echo "## Deployed"
             echo "Paste this into the app (Settings → Modal → Service address):"
             echo ""
             echo "\`$url\`"
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Download models into Modal storage (skips ones already there)
+        env:
+          MODELS: ${{ inputs.models }}
+        run: |
+          modal run modal_service/app.py::download_models --models "$MODELS" 2>&1 | tee download.log
+          status=${PIPESTATUS[0]}
+          {
+            echo "## Models"
+            echo '```'
+            grep -E ': (already downloaded|downloaded in|FAILED)' download.log || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit $status

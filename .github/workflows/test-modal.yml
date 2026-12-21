@@ -1,0 +1,57 @@
+# Checks the deployed GPU service: makes one test image or video with each chosen model,
+# using a fixed test prompt (never yours), and attaches the results to the run.
+# Run it from GitHub: Actions tab -> "Test models on Modal" -> Run workflow.
+# Each model is billed as a normal job (a few cents for images, more for videos).
+# Needs only the MODAL_TOKEN_ID and MODAL_TOKEN_SECRET repository secrets.
+name: Test models on Modal
+
+on:
+  workflow_dispatch:
+    inputs:
+      models:
+        description: 'Models to test: "all", "furry", "normal", "video", or model ids, comma-separated'
+        default: normal,video
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+      MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Install the Modal client
+        run: pip install --quiet modal==1.7.1
+
+      - name: Make one test output per model
+        env:
+          MODELS: ${{ inputs.models }}
+        run: |
+          modal run modal_service/app.py::smoke_test --models "$MODELS" --out-dir smoke-test 2>&1 | tee test.log
+          status=${PIPESTATUS[0]}
+          {
+            echo "## Results (time includes starting the GPU and loading the model)"
+            echo '```'
+            grep -E ': (OK|FAILED)' test.log || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit $status
+
+      - name: Attach the test images and videos
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: smoke-test
+          path: smoke-test/
+          retention-days: 3
+          if-no-files-found: ignore

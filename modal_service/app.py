@@ -39,6 +39,9 @@ CHECKPOINTS = {
     "lox-furry-land-v5": 2820070,    # https://civitai.com/models/1977081 by DrLox
     "nova-furry-xl-v18": 2943166,    # https://civitai.com/models/503815 by Crody
     "indigo-furry-mix-xl": 2766259,  # https://civitai.com/models/579632 by indigowing
+    "nova-kemono-xl-v8": 2765021,    # https://civitai.com/models/1641408 by Crody
+    "nova-animal-xl-v12": 2814977,   # https://civitai.com/models/784543 by Crody
+    "furrytoonmix-xl-v3b": 3209518,  # https://civitai.com/models/97479 by Epitaph
 }
 DEFAULT_MODEL = "lox-furry-land-v5"
 

@@ -62,6 +62,9 @@ fal.ai, but fal retired its endpoint for custom models in late 2026.)
 | **Lox's Furry Land V5** (default) | https://civitai.com/models/1977081, by DrLox |
 | **Nova Furry XL v18** | https://civitai.com/models/503815, by Crody |
 | **Indigo Furry Mix XL** | https://civitai.com/models/579632, by indigowing |
+| **Nova Kemono XL v8** (2D, eastern look) | https://civitai.com/models/1641408, by Crody |
+| **Nova Animal XL v12** (realistic fur, scales, feathers) | https://civitai.com/models/784543, by Crody |
+| **FurryToonMix XL v3B** (western cartoon) | https://civitai.com/models/97479, by Epitaph |
 | **Other Civitai model** | Paste any SDXL / Illustrious / Pony / NoobAI model link that includes `?modelVersionId=` |
 
 - **Civitai key:** civitai.com → Account settings → API Keys.

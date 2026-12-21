@@ -9,7 +9,8 @@ silently drops the rest; it also treats "(word:1.2)" as literal text. This modul
        (word)      x1.1        ((word))   x1.21      [word]  /1.1
        (word:1.4)  x1.4        \\( \\)     literal brackets
   2. Tokenizes the whole prompt and cuts it into chunks of 75 tokens, preferring to cut just
-     after a comma so tags aren't split across chunks.
+     after a comma so tags aren't split across chunks. The word BREAK (in capitals) starts a
+     new chunk, as in A1111.
   3. Encodes every chunk with both SDXL text encoders (penultimate layer, as SDXL is trained),
      scales each token by its weight while keeping the overall mean (as A1111 does), and joins
      the chunks into one long sequence the image model reads in full.
@@ -29,6 +30,8 @@ CHUNK_TOKENS = 75
 COMMA_LOOKBACK = 20
 # Plain brackets strengthen or weaken by this factor, as in A1111.
 BRACKET_FACTOR = 1.1
+# "BREAK" on its own (with optional commas around it) forces a new chunk.
+_BREAK = re.compile(r"[\s,]*\bBREAK\b[\s,]*")
 
 # Pieces of prompt syntax, in order of priority.
 _SYNTAX = re.compile(
@@ -152,14 +155,17 @@ def _encode_chunk(pipe, ids_1: list[int], ids_2: list[int], weights: list[float]
 def _chunks_for(pipe, text: str) -> list[tuple[list[int], list[int], list[float]]]:
     """The prompt as framed chunks: (ids for encoder 1, ids for encoder 2, weights)."""
     tok_1, tok_2 = pipe.tokenizer, pipe.tokenizer_2
-    ids, weights = tokenize_weighted(tok_1, text)
     comma_id = tok_1(",", add_special_tokens=False).input_ids[0]
+    # Each part between BREAKs gets its own chunks; an empty prompt still makes one empty chunk.
+    parts = [part for part in _BREAK.split(text) if part.strip()] or [""]
     framed = []
-    for chunk_ids, chunk_weights in split_into_chunks(ids, weights, comma_id):
-        # Both SDXL tokenizers share one vocabulary; only their padding token differs.
-        ids_1, framed_weights = frame_chunk(tok_1, chunk_ids, chunk_weights)
-        ids_2, _ = frame_chunk(tok_2, chunk_ids, chunk_weights)
-        framed.append((ids_1, ids_2, framed_weights))
+    for part in parts:
+        ids, weights = tokenize_weighted(tok_1, part)
+        for chunk_ids, chunk_weights in split_into_chunks(ids, weights, comma_id):
+            # Both SDXL tokenizers share one vocabulary; only their padding token differs.
+            ids_1, framed_weights = frame_chunk(tok_1, chunk_ids, chunk_weights)
+            ids_2, _ = frame_chunk(tok_2, chunk_ids, chunk_weights)
+            framed.append((ids_1, ids_2, framed_weights))
     return framed
 
 

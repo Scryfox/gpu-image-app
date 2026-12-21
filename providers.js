@@ -346,6 +346,35 @@ const CIVITAI_MODELS = [
     negative: 'worst quality, old, early, low quality, lowres, signature, username, logo, bad hands, mutated hands',
   },
   {
+    id: 'nova-kemono-xl-v8',
+    label: 'Nova Kemono XL v8',
+    // https://civitai.com/models/1641408 by Crody: 2D/2.5D furry with an eastern look.
+    // Settings from the model page: Euler a, 20-50 steps, CFG 3-5.
+    air: 'urn:air:sdxl:checkpoint:civitai:1641408@2765021',
+    qualityTags: 'masterpiece, best quality, amazing quality, 4k, very aesthetic, high resolution, ultra-detailed, absurdres, newest, furry, anthro',
+    negative: 'human, multiple tails, modern, recent, old, oldest, graphic, cartoon, text, painting, crayon, graphite, abstract, glitch, deformed, mutated, ugly, disfigured, long body, lowres, bad anatomy, bad hands, missing fingers, extra digits, fewer digits, cropped, very displeasing, (worst quality, bad quality:1.2), sketch, jpeg artifacts, signature, watermark, username, simple background, conjoined, bad ai-generated',
+    guidance: 4.5,
+  },
+  {
+    id: 'nova-animal-xl-v12',
+    label: 'Nova Animal XL v12',
+    // https://civitai.com/models/784543 by Crody: realistic fur, scales and feathers.
+    // Illustrious settings from the model page: Euler a, CFG 3-6.
+    air: 'urn:air:sdxl:checkpoint:civitai:784543@2814977',
+    qualityTags: 'masterpiece, best quality, amazing quality, very aesthetic, high resolution, ultra-detailed, absurdres, photo, realistic, furry, anthro',
+    negative: 'smooth skin, human, multiple tails, 2d, art, old, oldest, cartoon, graphic, text, painting, crayon, graphite, abstract, glitch, deformed, mutated, ugly, disfigured, long body, lowres, bad anatomy, bad hands, missing fingers, extra digits, fewer digits, very displeasing, (worst quality, bad quality:1.2), sketch, jpeg artifacts, signature, watermark, username, simple background, conjoined, bad ai-generated',
+    guidance: 4.5,
+  },
+  {
+    id: 'furrytoonmix-xl-v3b',
+    label: 'FurryToonMix XL v3B',
+    // https://civitai.com/models/97479 by Epitaph: western, cartoon, cute.
+    // The page gives no settings, so these are the usual Illustrious ones.
+    air: 'urn:air:sdxl:checkpoint:civitai:97479@3209518',
+    qualityTags: 'masterpiece, best quality, amazing quality, very aesthetic, absurdres, furry, anthro',
+    negative: 'worst quality, bad quality, low quality, lowres, bad anatomy, signature, watermark',
+  },
+  {
     id: 'custom',
     label: 'Other Civitai model (set below)',
     air: null, // from settings.civitaiCustomModel

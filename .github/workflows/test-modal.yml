@@ -16,6 +16,18 @@ on:
         description: 'Optional LoRAs to add: Civitai version ids with strengths, e.g. "123456:0.8,789012". Each model gets those made for it.'
         default: ''
         required: false
+      prompt:
+        description: 'Optional test prompt instead of the fixed one. This repository is public: anyone can see what you type here.'
+        default: ''
+        required: false
+      size:
+        description: 'Optional image size instead of the usual test size, e.g. 1024x1024'
+        default: ''
+        required: false
+      thumbnails:
+        description: 'Print a small copy of each image to the log (anyone can see the log)'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -35,14 +47,19 @@ jobs:
           python-version: '3.12'
 
       - name: Install the Modal client
-        run: pip install --quiet modal==1.7.1
+        run: pip install --quiet modal==1.7.1 pillow==13.0.0
 
       - name: Make one test output per model
         env:
           MODELS: ${{ inputs.models }}
           LORAS: ${{ inputs.loras }}
+          PROMPT: ${{ inputs.prompt }}
+          SIZE: ${{ inputs.size }}
+          THUMBNAILS: ${{ inputs.thumbnails }}
         run: |
-          modal run modal_service/app.py::smoke_test --models "$MODELS" --loras "$LORAS" --out-dir smoke-test 2>&1 | tee test.log
+          thumbnails=$([ "$THUMBNAILS" = "true" ] && echo --thumbnails || echo --no-thumbnails)
+          modal run modal_service/app.py::smoke_test --models "$MODELS" --loras "$LORAS" \
+            --prompt "$PROMPT" --size "$SIZE" $thumbnails --out-dir smoke-test 2>&1 | tee test.log
           status=${PIPESTATUS[0]}
           {
             echo "## Results (time includes starting the GPU and loading the model)"

@@ -880,7 +880,7 @@ def api():
         steps: int = Field(default=28, ge=1, le=60)
         guidance: float = Field(default=5.5, ge=0, le=20)  # furry models only
         seed: int = Field(default=0, ge=0, le=2**32 - 1)
-        loras: list[LoraChoice] = Field(default_factory=list, max_length=MAX_LORAS)  # furry models only
+        loras: list[LoraChoice] = Field(default_factory=list, max_length=MAX_LORAS)  # models that take LoRAs
 
     def is_downloaded(model_id: str) -> bool:
         """Whether the model is in the volume. Re-reads the volume only when it seems missing."""
@@ -966,17 +966,31 @@ def api():
 # --------------------------------------------------------------------------------------------
 
 # A fixed, harmless prompt; the user's prompts are never used here.
+def thumbnail_base64(image_base64: str, longest_side: int = 384) -> str:
+    """A small JPEG of a base64 image, base64-encoded, for printing to a test log."""
+    from PIL import Image  # only on the machine running the test
+    image = Image.open(io.BytesIO(base64.b64decode(image_base64))).convert("RGB")
+    image.thumbnail((longest_side, longest_side))
+    buffer = io.BytesIO()
+    image.save(buffer, format="JPEG", quality=80)
+    return base64.b64encode(buffer.getvalue()).decode()
+
+
 SMOKE_PROMPT = "A red fox sitting in a snowy forest at sunrise, soft golden light, highly detailed"
 SMOKE_SIZES = {"furry": (1024, 1024), "image": (2048, 2048), "video": (960, 544)}
 
 
 @app.local_entrypoint()
-def smoke_test(models: str = "normal,video", out_dir: str = "smoke-test", loras: str = ""):
+def smoke_test(models: str = "normal,video", out_dir: str = "smoke-test", loras: str = "",
+               prompt: str = "", size: str = "", thumbnails: bool = False):
     """
     Makes one test output per model on the deployed service and saves it to `out_dir`, printing
     how long each took (the first call after a deploy includes loading the model).
     `loras` adds LoRAs: Civitai version ids with optional strengths, e.g. "123456:0.8,789012".
     Each model gets the ones made for its family (see LORA_FAMILIES), looked up on Civitai.
+    `prompt` replaces the fixed test prompt, and `size` ("1024x1024") the usual test size of
+    images. `thumbnails` prints a small JPEG of each image to the log (as "THUMB <model> <base64>"),
+    for checking results where the attached files can't be opened; it needs Pillow.
     """
     loras_by_family: dict[str, list[dict]] = {}
     for item in filter(None, (part.strip() for part in loras.split(","))):
@@ -991,7 +1005,9 @@ def smoke_test(models: str = "normal,video", out_dir: str = "smoke-test", loras:
     for model_id in resolve_models(models):
         kind = worker_kind(model_id)
         width, height = SMOKE_SIZES[kind]
-        args = {"prompt": SMOKE_PROMPT, "width": width, "height": height, "seed": 1234}
+        if size and kind != "video":
+            width, height = (int(side) for side in size.lower().split("x"))
+        args = {"prompt": prompt or SMOKE_PROMPT, "width": width, "height": height, "seed": 1234}
         worker = modal.Cls.from_name(APP_NAME, worker_name(model_id))(model_id=model_id)
         started = time.monotonic()
         try:
@@ -1013,5 +1029,7 @@ def smoke_test(models: str = "normal,video", out_dir: str = "smoke-test", loras:
         size_mb = len(output.get("video") or output.get("image") or "") * 3 / 4 / 1e6
         with_loras = f", {len(model_loras)} LoRA(s)" if model_loras else ""
         print(f"{model_id}: OK in {seconds:.0f} s ({size_mb:.1f} MB{with_loras})")
+        if thumbnails and (output.get("image") or output.get("poster")):
+            print(f"THUMB {model_id} {thumbnail_base64(output.get('image') or output['poster'])}")
     if failures:
         raise SystemExit(f"{failures} model(s) failed.")

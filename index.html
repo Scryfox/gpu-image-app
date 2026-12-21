@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>GPU Image</title>
-<meta name="description" content="Generate images, including furry art, on a cloud GPU from your phone.">
+<meta name="description" content="Generate images (furry or general) and short videos on a cloud GPU from your phone.">
 <meta name="theme-color" content="#14110f">
 <!-- Home-screen app settings (Android + iPhone) -->
 <link rel="manifest" href="manifest.webmanifest">
@@ -62,7 +62,16 @@
     border-radius: var(--radius); overflow: hidden; background: var(--panel);
     border: 1px solid var(--line); display: grid; place-items: center;
   }
-  .stage img { width: 100%; height: 100%; object-fit: contain; display: block; user-select: none; -webkit-user-select: none; }
+  /* The image or video being shown. Swipes move this wrapper, whichever of the two is in it. */
+  .stage .media { position: absolute; inset: 0; display: grid; place-items: center; }
+  .stage img, .stage video { width: 100%; height: 100%; object-fit: contain; display: block; user-select: none; -webkit-user-select: none; }
+  /* Play/pause and sound buttons over a video. */
+  .stage .media-btn {
+    position: absolute; bottom: 8px; z-index: 1; min-height: 36px; padding: 6px 12px; border: 0; border-radius: 999px;
+    background: rgba(20, 17, 15, 0.6); color: #fff; font-size: 14px; font-weight: 600; cursor: pointer;
+  }
+  .stage .media-btn.play { left: 8px; }
+  .stage .media-btn.sound { right: 8px; }
   /* Sideways swipes page through images; up/down still scrolls the page. */
   .stage { touch-action: pan-y; }
   .stage .nav {
@@ -77,9 +86,9 @@
     background: rgba(20, 17, 15, 0.55); color: #fff; font-size: 13px; font-variant-numeric: tabular-nums;
   }
   /* While generating, the progress panel covers the image: no paging. */
-  .stage.busy .nav, .stage.busy .counter { display: none; }
+  .stage.busy .nav, .stage.busy .counter, .stage.busy .media-btn { display: none; }
   .thumb.current { outline: 2px solid var(--accent); outline-offset: 1px; }
-  .stage.busy img { filter: blur(6px) brightness(0.4); }
+  .stage.busy img, .stage.busy video { filter: blur(6px) brightness(0.4); }
   .placeholder { text-align: center; color: var(--muted); padding: 24px; }
   .placeholder svg { opacity: 0.5; margin-bottom: 8px; }
 
@@ -148,6 +157,13 @@
   .chips input:checked + span { border-color: var(--accent); color: var(--accent); }
   .chips input:focus-visible + span { outline: 3px solid var(--accent); outline-offset: 2px; }
 
+  /* Furry / Normal / Video: one wide segmented switch at the top of the form. */
+  .modes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; padding: 4px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }
+  .modes label { display: grid; }
+  .modes span { justify-content: center; border: 0; background: transparent; font-weight: 600; }
+  .modes input:checked + span { background: var(--accent); color: var(--accent-ink); }
+  .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
   details { border: 1px solid var(--line); border-radius: 12px; padding: 0 14px; }
   summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; font-weight: 600; }
   /* ---------- Style picker ---------- */
@@ -192,7 +208,12 @@
     padding: 0; border: 1px solid var(--line); border-radius: 10px; overflow: hidden;
     aspect-ratio: 1; background: var(--panel); cursor: pointer;
   }
+  .thumb { position: relative; }
   .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .thumb.video::after {
+    content: "▶"; position: absolute; left: 6px; bottom: 6px; padding: 1px 7px 1px 8px; border-radius: 999px;
+    background: rgba(20, 17, 15, 0.65); color: #fff; font-size: 12px;
+  }
 
   /* ---------- Settings dialog ---------- */
   dialog {
@@ -235,9 +256,15 @@
       <svg width="56" height="56" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
         <rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/>
       </svg>
-      <div>Your image will appear here</div>
+      <div>Your image or video will appear here</div>
     </div>
-    <img id="resultImage" alt="" draggable="false" hidden>
+    <!-- One of these two shows the current item. Videos start muted (phones only autoplay silent video). -->
+    <div class="media" id="resultMedia">
+      <img id="resultImage" alt="" draggable="false" hidden>
+      <video id="resultVideo" playsinline loop muted preload="auto" hidden></video>
+    </div>
+    <button class="media-btn play" id="playBtn" type="button" hidden>Pause</button>
+    <button class="media-btn sound" id="soundBtn" type="button" hidden>Sound off</button>
     <!-- Paging through History: swipe the image, or use these. -->
     <button class="nav prev" id="olderBtn" type="button" aria-label="Older image" hidden>‹</button>
     <button class="nav next" id="newerBtn" type="button" aria-label="Newer image" hidden>›</button>
@@ -271,13 +298,22 @@
 
   <!-- What to generate -->
   <form id="genForm" novalidate>
-    <!-- Quick model switcher for the current provider (same choice as in Settings). -->
+    <!-- What to make. Each mode has its own models; the app picks a provider that runs them. -->
+    <fieldset class="chips modes" id="modeChips">
+      <legend class="visually-hidden">What to make</legend>
+      <label><input type="radio" name="mode" value="furry"><span>Furry</span></label>
+      <label><input type="radio" name="mode" value="normal"><span>Normal</span></label>
+      <label><input type="radio" name="mode" value="video"><span>Video</span></label>
+    </fieldset>
+    <p class="hint" id="modeHint" hidden></p>
+
+    <!-- Quick model switcher for the current provider and mode (same choice as in Settings). -->
     <div class="field" id="modelRow" hidden>
       <label for="modelSelect" id="modelLabel">Model</label>
       <select id="modelSelect"></select>
     </div>
 
-    <label for="prompt">Describe the image</label>
+    <label for="prompt" id="promptLabel">Describe the image</label>
     <textarea id="prompt" rows="3" placeholder="fox, anthro, explorer outfit, jungle ruins, sunbeams" enterkeyhint="go"></textarea>
 
     <!-- Generate sits right under the prompt; the options below are remembered between images. -->
@@ -336,15 +372,17 @@
     </div>
 
     <fieldset class="chips">
+      <!-- The pixel size of each shape depends on the model (see `sizes` in providers.js). -->
       <legend>Shape</legend>
-      <label><input type="radio" name="size" value="1024x1024" checked><span><i style="width:14px;height:14px"></i>Square</span></label>
-      <label><input type="radio" name="size" value="768x1344"><span><i style="width:10px;height:16px"></i>Portrait</span></label>
-      <label><input type="radio" name="size" value="1344x768"><span><i style="width:16px;height:10px"></i>Landscape</span></label>
+      <label><input type="radio" name="size" value="square" checked><span><i style="width:14px;height:14px"></i>Square</span></label>
+      <label><input type="radio" name="size" value="portrait"><span><i style="width:10px;height:16px"></i>Portrait</span></label>
+      <label><input type="radio" name="size" value="landscape"><span><i style="width:16px;height:10px"></i>Landscape</span></label>
     </fieldset>
+    <p class="hint" id="sizeHint"></p>
 
-    <!-- How many images to make from this prompt, each with its own seed. -->
+    <!-- How many images (or videos) to make from this prompt, each with its own seed. -->
     <fieldset class="chips" id="countChips">
-      <legend>Images</legend>
+      <legend id="countLegend">Images</legend>
       <label><input type="radio" name="count" value="1" checked><span>1</span></label>
       <label><input type="radio" name="count" value="2"><span>2</span></label>
       <label><input type="radio" name="count" value="3"><span>3</span></label>
@@ -355,7 +393,8 @@
     <details>
       <summary>Advanced</summary>
       <div class="two-col">
-        <div class="field">
+        <!-- Hidden for models with a fixed number of steps (the "turbo" and video models). -->
+        <div class="field" id="stepsField">
           <label for="steps">Steps</label>
           <input id="steps" type="number" inputmode="numeric" min="1" max="100">
           <p class="hint">More is slower; blank uses the model default.</p>
@@ -407,8 +446,8 @@
       <label for="sProvider">GPU provider</label>
       <select id="sProvider">
         <option value="civitai">Civitai (furry models)</option>
-        <option value="modal">Modal (your own GPU, furry models)</option>
-        <option value="fal">fal.ai (FLUX, general purpose)</option>
+        <option value="modal">Modal (your own GPU: furry, normal and video)</option>
+        <option value="fal">fal.ai (FLUX, normal images)</option>
         <option value="runpod">RunPod Serverless</option>
         <option value="demo">Demo (no GPU, no cost)</option>
       </select>
@@ -454,7 +493,7 @@
     <div class="field" data-provider="modal" hidden>
       <label for="sModalModel">Model</label>
       <select id="sModalModel"></select>
-      <p class="hint">The model must be downloaded by the deploy run (its "models" box).</p>
+      <p class="hint">The model must be downloaded by the deploy run (its "models" box). Choosing a Normal or Video model here switches the main page to that mode.</p>
     </div>
 
     <!-- fal.ai -->
@@ -474,7 +513,7 @@
     <!-- Shared -->
     <div class="field">
       <label class="check"><input type="checkbox" id="sSafety" checked> Safety filter (blocks explicit images)</label>
-      <p class="hint">On Civitai, explicit images also need Buzz that allows mature content.</p>
+      <p class="hint">On Civitai, explicit images also need Buzz that allows mature content. On Modal the filter only steers the Furry models: the Normal and Video models have no filter.</p>
     </div>
 
     <!-- RunPod -->

@@ -1,5 +1,6 @@
 /*
- * app.js — the screen: settings, the Generate flow, progress, saving and history.
+ * app.js — the screen: settings, the Furry / Normal / Video switch, the Generate flow,
+ * progress, saving and history.
  * All provider-specific network code lives in providers.js.
  */
 'use strict';
@@ -25,8 +26,12 @@ const DEFAULT_SETTINGS = {
   runpodEndpoint: RUNPOD_DEFAULT_ENDPOINT,
   runpodTemplate: RUNPOD_DEFAULT_TEMPLATE,
   imageCount: 1,          // images per Generate tap (the "Images" chips)
-  modalCompareAll: false, // Modal: one image with each model per tap ("Every model")
+  modalCompareAll: false, // Modal: one image with each model of the mode per tap ("Every model")
   styleId: '',            // the Style menu's choice (styles.js); '' means none
+  demoMode: 'furry',      // the Demo provider has no models, so it keeps its mode here
+  // Also kept (see migrateSettings), both keyed by mode ('furry', 'normal', 'video'):
+  //   modeProviders: the provider last used for that mode, so switching back returns to it;
+  //   modalPicks:    the Modal model (or "Every model") last chosen in that mode.
 };
 
 /** Most images one Generate tap can make. */
@@ -55,6 +60,9 @@ function migrateSettings(loaded) {
     loaded.falModel = DEFAULT_SETTINGS.falModel;
   }
   delete loaded.falCustomModel;
+  // Copies, so changing them never changes DEFAULT_SETTINGS.
+  loaded.modeProviders = { ...(loaded.modeProviders ?? {}) };
+  loaded.modalPicks = { ...(loaded.modalPicks ?? {}) };
   return loaded;
 }
 
@@ -123,12 +131,18 @@ const History = {
 const $ = id => document.getElementById(id);
 const el = {
   form: $('genForm'),
+  modeChips: $('modeChips'),
+  modeHint: $('modeHint'),
+  promptLabel: $('promptLabel'),
   prompt: $('prompt'),
   modelRow: $('modelRow'),
   modelLabel: $('modelLabel'),
   modelSelect: $('modelSelect'),
   countHint: $('countHint'),
   countChips: $('countChips'),
+  countLegend: $('countLegend'),
+  sizeHint: $('sizeHint'),
+  stepsField: $('stepsField'),
   steps: $('steps'),
   seed: $('seed'),
   seedLock: $('seedLock'),
@@ -144,7 +158,11 @@ const el = {
   error: $('error'),
   stage: $('stage'),
   placeholder: $('placeholder'),
+  media: $('resultMedia'),     // wraps the image and the video; swipes move it
   image: $('resultImage'),
+  video: $('resultVideo'),
+  play: $('playBtn'),
+  sound: $('soundBtn'),
   newer: $('newerBtn'),
   older: $('olderBtn'),
   counter: $('counter'),
@@ -194,6 +212,8 @@ const el = {
 let settings = loadSettings();
 let currentItem = null;      // the history item shown in the big preview
 let currentObjectUrl = null; // blob: URL for that preview, revoked when replaced
+let currentPosterUrl = null; // blob: URL for a video's still frame, revoked when replaced
+let soundOn = false;         // whether videos play with sound (the user turned it on this visit)
 let activeRun = null;        // { controller, timer, wakeLock, record } while a job is followed
 const thumbUrls = new Map(); // history item id -> blob: URL for its thumbnail
 
@@ -220,7 +240,7 @@ function updateSeedLock() {
   if (Number.isFinite(seed)) el.seedLockValue.textContent = String(seed);
 }
 
-/** How many images the "Images" chips ask for (1-4). */
+/** How many images (or videos) the count chips ask for (1-4). */
 function selectedCount() {
   const checked = document.querySelector('input[name="count"]:checked');
   return Math.min(MAX_IMAGE_COUNT, Math.max(1, parseInt(checked?.value, 10) || 1));
@@ -230,19 +250,53 @@ function selectedCount() {
 function showImageCount(count) {
   const input = document.querySelector(`input[name="count"][value="${count}"]`);
   if (input) input.checked = true;
+  const { noun, nouns } = MODES[currentMode()];
+  el.countLegend.textContent = capitalize(nouns);
   // In "Every model" mode the number of images is the number of models.
   const everyModel = isModalCompareAll(settings);
   el.countChips.hidden = everyModel;
   el.countHint.hidden = !everyModel && count <= 1;
   el.countHint.textContent = everyModel
-    ? `One image with each of the ${MODAL_MODELS.length} models, all with the same seed. Each is billed separately.`
-    : 'Each image gets its own seed and is billed separately. They appear one at a time as they finish.';
+    ? `One ${noun} with each of the ${modalCompareModels(settings).length} models, all with the same seed. Each is billed separately.`
+    : `Each ${noun} gets its own seed and is billed separately. They appear one at a time as they finish.`;
 }
 
-function selectedSize() {
-  const checked = document.querySelector('input[name="size"]:checked');
-  const [width, height] = checked.value.split('x').map(Number);
+/** The Shape chip that is checked: 'square', 'portrait' or 'landscape'. */
+function selectedShape() {
+  return document.querySelector('input[name="size"]:checked')?.value ?? 'square';
+}
+
+/** Checks a Shape chip. */
+function selectShape(shape) {
+  const input = document.querySelector(`input[name="size"][value="${shape}"]`);
+  if (input) input.checked = true;
+}
+
+/** The shape closest to a width and height (for saved prompts and Reuse, which keep pixel sizes). */
+function shapeOf(width, height) {
+  if (width > height * 1.1) return 'landscape';
+  if (height > width * 1.1) return 'portrait';
+  return 'square';
+}
+
+/** Width and height for the chosen shape with the chosen model (each model has its own sizes). */
+function selectedSize(forSettings = settings) {
+  const { sizes } = modelOptions(forSettings);
+  const [width, height] = sizes[selectedShape()] ?? sizes.square;
   return { width, height };
+}
+
+/** Shows the pixel size under the Shape chips ("Every model" may use several). */
+function showSizeHint() {
+  const sizesInUse = isModalCompareAll(settings)
+    ? modalCompareModels(settings).map(model => selectedSize({ ...settings, modalModel: model.id }))
+    : [selectedSize()];
+  const labels = [...new Set(sizesInUse.map(({ width, height }) => `${width}×${height}`))];
+  el.sizeHint.textContent = `${labels.join(' or ')} pixels`;
+}
+
+function capitalize(text) {
+  return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
 /* ------------------------------------------------------------------ */
@@ -311,7 +365,7 @@ async function startGeneration() {
 
   const prompt = el.prompt.value.trim();
   if (!prompt) {
-    showError('Type a description of the image first.');
+    showError(`Type a description of the ${MODES[currentMode()].noun} first.`);
     el.prompt.focus();
     return;
   }
@@ -331,6 +385,7 @@ async function startGeneration() {
     // What to show and remember in history (the user's own words, not the added tags).
     display: {
       prompt,
+      mode: options.mode, // 'furry', 'normal' or 'video'
       negativePrompt: options.isCheckpoint ? el.negative.value.trim() : '',
       guidance: options.isCheckpoint && el.guidance.value ? plans[0].job.guidance : null,
       style: style ? { id: style.id, name: style.name, text: style.text } : null,
@@ -391,12 +446,13 @@ async function startGeneration() {
  * The jobs for one tap of Generate, each { job, label }:
  *  - normally, the chosen number of images of the chosen model, each with its own seed
  *    (seed, seed+1, … when one is typed in, so the batch can be repeated);
- *  - in "Every model" mode, one image with each Modal model, all with the same seed, so the
- *    models can be compared. Each model brings its own quality tags, negative prompt and CFG.
- * Anything typed under Advanced (negative prompt, CFG, steps) applies to every image.
+ *  - in "Every model" mode, one image with each Modal model of the current mode (Furry, Normal
+ *    or Video), all with the same seed, so the models can be compared. Each model brings its
+ *    own size for the chosen shape, quality tags, negative prompt and CFG.
+ * Anything typed under Advanced (negative prompt, CFG, steps) applies to every image, except
+ * that models with a fixed number of steps always use their own.
  */
 function planJobs(provider, prompt, style = null) {
-  const { width, height } = selectedSize();
   const seedInput = parseInt(el.seed.value, 10);
   const randomSeed = () => Math.floor(Math.random() * 2 ** 31);
   const typedNegative = el.negative.value.trim();
@@ -407,6 +463,8 @@ function planJobs(provider, prompt, style = null) {
   function jobFor(modelSettings, seed, modelId) {
     const options = modelOptions(modelSettings);
     const addTags = options.isCheckpoint && el.useQualityTags.checked && options.qualityTags;
+    const { width, height } = selectedSize(modelSettings);
+    const defaultSteps = provider.defaultSteps(modelSettings);
     return {
       // Quality tags go first: that's where tag-trained models weigh them most.
       // The chosen style's text goes at the end, after the user's own description.
@@ -416,7 +474,7 @@ function planJobs(provider, prompt, style = null) {
       guidance: Number.isFinite(typedGuidance) ? typedGuidance : options.guidance,
       width,
       height,
-      steps: typedSteps || provider.defaultSteps(modelSettings),
+      steps: options.fixedSteps ? defaultSteps : (typedSteps || defaultSteps),
       seed,
       ...(modelId ? { modelId } : {}),
     };
@@ -424,8 +482,8 @@ function planJobs(provider, prompt, style = null) {
 
   if (isModalCompareAll(settings)) {
     const seed = Number.isFinite(seedInput) ? seedInput : randomSeed();
-    return MODAL_MODELS.map(model => ({
-      label: model.label,
+    return modalCompareModels(settings).map(model => ({
+      label: model.shortName ?? model.label,
       job: jobFor({ ...settings, modalModel: model.id }, seed, model.id),
     }));
   }
@@ -456,14 +514,18 @@ async function followJob(record, { resumed = false } = {}) {
   const { signal } = activeRun.controller;
   const provider = PROVIDERS[record.providerId];
   const isBatch = record.total > 1;
-  if (resumed) setStage('queue', isBatch ? 'Picking up the images you started earlier…' : 'Picking up the image you started earlier…');
+  // Batches saved before modes existed were all images.
+  const { noun, nouns } = MODES[record.display?.mode] ?? MODES.furry;
+  if (resumed) setStage('queue', `Picking up the ${isBatch ? nouns : noun} you started earlier…`);
 
   let lastFinishedAt = record.startedAt; // for each image's own generation time
   try {
     while (record.entries.length > 0) {
       const entry = record.entries[0];
       // In a batch, every progress message says which image it is about.
-      const name = entry.label ? `${entry.label} (${entry.index} of ${record.total})` : `Image ${entry.index} of ${record.total}`;
+      const name = entry.label
+        ? `${entry.label} (${entry.index} of ${record.total})`
+        : `${capitalize(noun)} ${entry.index} of ${record.total}`;
       const prefix = isBatch ? `${name}: ` : '';
       const report = (stage, message) => setStage(stage, message && prefix + message);
 
@@ -472,7 +534,7 @@ async function followJob(record, { resumed = false } = {}) {
           // Generation time is only meaningful if the app stayed open the whole way.
           timedFrom: resumed ? null : lastFinishedAt,
         });
-        // The newest image always goes on screen, even if an older one was being looked at.
+        // The newest item always goes on screen, even if an older one was being looked at.
         await History.add(item);
         await renderHistory();
         showItem(item);
@@ -481,8 +543,8 @@ async function followJob(record, { resumed = false } = {}) {
         if (err.name === 'AbortError' || err.retryable) throw err;
         // Anything else failed only this image: note it and carry on with the rest.
         const message = errorMessage(err);
-        record.problems.push(isBatch ? `${entry.label ?? `Image ${entry.index}`}: ${message}`
-          : resumed ? `Couldn't finish your earlier image. ${message}` : message);
+        record.problems.push(isBatch ? `${entry.label ?? `${capitalize(noun)} ${entry.index}`}: ${message}`
+          : resumed ? `Couldn't finish your earlier ${noun}. ${message}` : message);
       }
 
       // This image is finished, one way or the other.
@@ -500,12 +562,12 @@ async function followJob(record, { resumed = false } = {}) {
       cancelEntries(provider, record.entries);
       clearPending();
       showError(isBatch
-        ? 'Cancelled. The provider was asked to stop the remaining images.'
+        ? `Cancelled. The provider was asked to stop the remaining ${nouns}.`
         : 'Cancelled. The provider was asked to stop the job.');
     } else {
       // Retryable: the images are still at the provider, so keep them saved and try again later.
       const waiting = record.entries.length;
-      showError(`${errorMessage(err)} ${waiting > 1 ? `Your ${waiting} remaining images are` : 'Your image is'} still being made; `
+      showError(`${errorMessage(err)} ${waiting > 1 ? `Your ${waiting} remaining ${nouns} are` : `Your ${noun} is`} still being made; `
         + `${waiting > 1 ? 'they' : 'it'} will be picked up when you're back online or reopen the app.`);
     }
   } finally {
@@ -514,19 +576,22 @@ async function followJob(record, { resumed = false } = {}) {
 }
 
 /**
- * One image of a batch, from the provider's GPU to a history item.
- * Steps 1-2: the GPU makes the image (it may already be done). Step 3: download it.
+ * One image (or video) of a batch, from the provider's GPU to a history item.
+ * Steps 1-2: the GPU makes it (it may already be done). Step 3: download it.
  */
 async function makeHistoryItem(provider, record, entry, report, signal, { timedFrom }) {
   const result = await provider.wait(entry.ticket, settings, report, signal);
-  report('download', 'Downloading the image to your phone…');
-  const downloaded = await downloadImage(result, signal);
+  const isVideo = !!result.videoBlob;
+  report('download', `Downloading the ${isVideo ? 'video' : 'image'} to your phone…`);
+  const downloaded = await downloadResult(result, signal);
 
   const { job } = entry;
   const { display } = record;
   return {
     id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
     createdAt: Date.now(),
+    kind: isVideo ? 'video' : 'image', // items saved before videos existed have no kind: images
+    mode: display.mode ?? null,         // 'furry', 'normal' or 'video'
     prompt: display.prompt,
     provider: provider.label,
     model: result.model,
@@ -538,7 +603,8 @@ async function makeHistoryItem(provider, record, entry, report, signal, { timedF
     style: display.style ?? null,    // { id, name, text } of the Style used, if any
     seed: result.seed ?? job.seed,
     seconds: timedFrom == null ? null : Math.round((Date.now() - timedFrom) / 1000),
-    blob: downloaded.blob,           // null if only a link could be kept
+    blob: downloaded.blob,           // the image or MP4 video; null if only a link could be kept
+    posterBlob: downloaded.posterBlob ?? null, // videos: a still frame for thumbnails
     remoteUrl: downloaded.remoteUrl, // the provider's link, when there is one
   };
 }
@@ -589,9 +655,11 @@ function formatElapsed(ms) {
 
 /**
  * Turns the provider's result into a Blob saved on the phone.
+ * Videos (Modal) and some images arrive as data already; images given as a link are fetched.
  * If the image host doesn't allow the download (no CORS), keep its link and display that instead.
  */
-async function downloadImage(result, signal) {
+async function downloadResult(result, signal) {
+  if (result.videoBlob) return { blob: result.videoBlob, posterBlob: result.posterBlob, remoteUrl: null };
   if (result.imageBlob) return { blob: result.imageBlob, remoteUrl: null };
 
   const url = result.imageUrl;
@@ -646,12 +714,26 @@ function hideError() {
 /** Puts a history item in the big preview, with its Save / Reuse / Delete buttons. */
 function showItem(item) {
   currentItem = item;
-  if (currentObjectUrl) URL.revokeObjectURL(currentObjectUrl);
+  releasePreviewUrls();
   currentObjectUrl = item.blob ? URL.createObjectURL(item.blob) : null;
+  const source = currentObjectUrl ?? item.remoteUrl;
 
-  el.image.src = currentObjectUrl ?? item.remoteUrl;
-  el.image.alt = item.prompt;
-  el.image.hidden = false;
+  if (item.kind === 'video') {
+    stopVideo();
+    el.image.hidden = true;
+    el.image.removeAttribute('src');
+    currentPosterUrl = item.posterBlob ? URL.createObjectURL(item.posterBlob) : null;
+    if (currentPosterUrl) el.video.poster = currentPosterUrl; else el.video.removeAttribute('poster');
+    el.video.src = source;
+    el.video.setAttribute('aria-label', item.prompt);
+    el.video.hidden = false;
+    playVideo();
+  } else {
+    stopVideo();
+    el.image.src = source;
+    el.image.alt = item.prompt;
+    el.image.hidden = false;
+  }
   el.placeholder.hidden = true;
   el.stage.style.aspectRatio = `${item.width} / ${item.height}`;
 
@@ -671,14 +753,71 @@ function showItem(item) {
 
 function clearPreview() {
   currentItem = null;
-  if (currentObjectUrl) URL.revokeObjectURL(currentObjectUrl);
-  currentObjectUrl = null;
+  stopVideo();
+  releasePreviewUrls();
   el.image.hidden = true;
   el.image.removeAttribute('src');
   el.placeholder.hidden = false;
   el.stage.style.aspectRatio = '';
   el.actions.hidden = true;
   updatePaging();
+}
+
+/** Frees the blob: URLs of the item that was on screen. */
+function releasePreviewUrls() {
+  if (currentObjectUrl) URL.revokeObjectURL(currentObjectUrl);
+  if (currentPosterUrl) URL.revokeObjectURL(currentPosterUrl);
+  currentObjectUrl = null;
+  currentPosterUrl = null;
+}
+
+/* ---- Video playback: loops on screen; play/pause and sound buttons over it ---- */
+
+/** Starts the shown video. Phones only autoplay silent video, so sound waits for a tap on "Sound". */
+function playVideo() {
+  el.video.muted = !soundOn;
+  el.video.play().catch(() => {
+    // Not allowed with sound (no recent tap) or not playable here: try silently, else wait for Play.
+    if (!el.video.muted) {
+      el.video.muted = true;
+      el.video.play().catch(() => {}).finally(updateVideoButtons);
+    }
+    updateVideoButtons();
+  });
+  updateVideoButtons();
+}
+
+/** Stops and unloads the video, so it stops using memory and battery when an image is shown. */
+function stopVideo() {
+  if (el.video.hidden) return;
+  el.video.pause();
+  el.video.removeAttribute('src');
+  el.video.removeAttribute('poster');
+  el.video.load();
+  el.video.hidden = true;
+  updateVideoButtons();
+}
+
+function togglePlay() {
+  if (el.video.paused) playVideo(); else el.video.pause();
+  updateVideoButtons();
+}
+
+/** Sound on or off, for this video and the next ones (until the app is closed). */
+function toggleSound() {
+  soundOn = el.video.muted; // was muted: the user wants sound
+  el.video.muted = !soundOn;
+  updateVideoButtons();
+}
+
+/** The buttons show only over a video, and say what tapping them does next. */
+function updateVideoButtons() {
+  const showing = !el.video.hidden;
+  el.play.hidden = !showing;
+  el.sound.hidden = !showing;
+  el.play.textContent = el.video.paused ? 'Play' : 'Pause';
+  el.sound.textContent = el.video.muted ? 'Sound off' : 'Sound on';
+  el.sound.setAttribute('aria-pressed', String(!el.video.muted));
 }
 
 /* ------------------------------------------------------------------ */
@@ -719,17 +858,19 @@ function updatePaging() {
 }
 
 /**
- * Saves the image to the phone. On phones the share sheet is the reliable way
- * ("Save Image" on iPhone, "Save to device"/Photos on Android); elsewhere it downloads.
+ * Saves the image or video to the phone. On phones the share sheet is the reliable way
+ * ("Save Image"/"Save Video" on iPhone, "Save to device"/Photos on Android); elsewhere it downloads.
  */
 async function saveCurrent() {
   const item = currentItem;
   if (!item) return;
   if (!item.blob) { window.open(item.remoteUrl, '_blank', 'noopener'); return; }
 
-  const extension = (item.blob.type.split('/')[1] || 'png').replace('jpeg', 'jpg');
-  const name = `${item.prompt.slice(0, 40).replace(/[^\w]+/g, '-').replace(/^-|-$/g, '') || 'image'}-${item.seed}.${extension}`;
-  const file = new File([item.blob], name, { type: item.blob.type || 'image/png' });
+  const fallbackType = item.kind === 'video' ? 'video/mp4' : 'image/png';
+  const type = item.blob.type || fallbackType;
+  const extension = (type.split('/')[1] || 'png').replace('jpeg', 'jpg');
+  const name = `${item.prompt.slice(0, 40).replace(/[^\w]+/g, '-').replace(/^-|-$/g, '') || item.kind || 'image'}-${item.seed}.${extension}`;
+  const file = new File([item.blob], name, { type });
 
   if (navigator.canShare?.({ files: [file] })) {
     try {
@@ -750,7 +891,7 @@ async function saveCurrent() {
 /* Form contents, for saved prompts (see saved-prompts.js)             */
 /* ------------------------------------------------------------------ */
 
-/** The parts of the form a saved prompt keeps. */
+/** The parts of the form a saved prompt keeps. The shape is kept as the current model's size. */
 function readPromptForm() {
   const { width, height } = selectedSize();
   const steps = parseInt(el.steps.value, 10);
@@ -776,8 +917,8 @@ function fillPromptForm(entry) {
   updateSeedLock();
   // Prompts saved before styles existed have no styleId: leave the current style alone.
   if (entry.styleId !== undefined) restoreStyle(entry.styleId);
-  const size = document.querySelector(`input[name="size"][value="${entry.width}x${entry.height}"]`);
-  if (size) size.checked = true;
+  selectShape(shapeOf(entry.width, entry.height));
+  showSizeHint();
   el.prompt.focus();
 }
 
@@ -803,12 +944,12 @@ function reuseCurrent() {
   el.negative.value = currentItem.negativePrompt ?? '';
   el.guidance.value = currentItem.guidance ?? '';
   restoreStyle(currentItem.style?.id ?? '', currentItem.style?.name);
-  const size = document.querySelector(`input[name="size"][value="${currentItem.width}x${currentItem.height}"]`);
-  if (size) size.checked = true;
+  selectShape(shapeOf(currentItem.width, currentItem.height));
+  showSizeHint();
   el.prompt.focus();
 }
 
-/** Deletes the shown image, then shows the next older one (or the newer one at the end). */
+/** Deletes the shown item, then shows the next older one (or the newer one at the end). */
 async function deleteCurrent() {
   if (!currentItem) return;
   const index = currentIndex();
@@ -840,7 +981,7 @@ function updateClearHistoryButton() {
 async function clearAllHistory() {
   if (!el.clearHistory.dataset.armed) {
     el.clearHistory.dataset.armed = '1';
-    el.clearHistory.textContent = `Tap again to delete ${historyItems.length} image${historyItems.length === 1 ? '' : 's'}`;
+    el.clearHistory.textContent = `Tap again to delete ${historyItems.length === 1 ? 'it' : `all ${historyItems.length}`}`;
     setTimeout(() => { if (el.clearHistory.dataset.armed) updateClearHistoryButton(); }, 4000);
     return;
   }
@@ -858,40 +999,132 @@ async function renderHistory() {
   el.historyEmpty.hidden = historyItems.length > 0;
   updateClearHistoryButton();
   el.historyGrid.replaceChildren(...historyItems.map(item => {
-    if (!thumbUrls.has(item.id) && item.blob) thumbUrls.set(item.id, URL.createObjectURL(item.blob));
+    const isVideo = item.kind === 'video';
+    // A video's thumbnail is its still frame; an image is its own thumbnail.
+    const thumbBlob = isVideo ? item.posterBlob : item.blob;
+    if (!thumbUrls.has(item.id) && thumbBlob) thumbUrls.set(item.id, URL.createObjectURL(thumbBlob));
     const button = document.createElement('button');
     button.type = 'button';
-    button.className = 'thumb';
+    button.className = isVideo ? 'thumb video' : 'thumb';
     button.dataset.id = item.id;
-    button.setAttribute('aria-label', `Show: ${item.prompt}`);
-    const img = document.createElement('img');
-    img.src = thumbUrls.get(item.id) ?? item.remoteUrl;
-    img.alt = '';
-    img.loading = 'lazy';
-    button.append(img);
+    button.setAttribute('aria-label', `Show ${isVideo ? 'video' : 'image'}: ${item.prompt}`);
+    const thumbSource = thumbUrls.get(item.id) ?? (isVideo ? null : item.remoteUrl);
+    if (thumbSource) {
+      const img = document.createElement('img');
+      img.src = thumbSource;
+      img.alt = '';
+      img.loading = 'lazy';
+      button.append(img);
+    }
     return button;
   }));
   updatePaging(); // the counter and the highlighted thumbnail depend on the list
 }
 
 /* ------------------------------------------------------------------ */
-/* Settings dialog                                                     */
+/* The chosen model, and the Furry / Normal / Video switch             */
 /* ------------------------------------------------------------------ */
 
-/** What the chosen model supports. Only fal checkpoints have negative prompts, CFG and tags. */
+/**
+ * What the chosen model supports and makes:
+ *   isCheckpoint, guidance, negative, qualityTags: only the furry SDXL models have negative
+ *     prompts, CFG and quality tags;
+ *   mode: 'furry', 'normal' or 'video'; sizes: { square, portrait, landscape } as [w, h];
+ *   fixedSteps: true for models whose number of steps can't be changed.
+ */
 function modelOptions(forSettings = settings) {
   const provider = PROVIDERS[forSettings.provider];
-  return provider.modelOptions?.(forSettings) ?? { isCheckpoint: false, guidance: null, negative: '', qualityTags: '' };
+  return {
+    isCheckpoint: false, guidance: null, negative: '', qualityTags: '',
+    mode: provider.id === 'demo' ? forSettings.demoMode : provider.modes[0],
+    sizes: DEFAULT_SIZES,
+    fixedSteps: false,
+    ...provider.modelOptions?.(forSettings),
+  };
 }
 
-/** Refreshes the line under Generate and the Advanced fields for the chosen model. */
+/** The mode of the chosen model: what Generate will make now. */
+function currentMode() {
+  const { mode } = modelOptions();
+  return MODES[mode] ? mode : 'furry';
+}
+
+/** Whether a provider has what it needs in Settings (a key, an address) to start a GPU. */
+const PROVIDER_READY = {
+  civitai: s => !!s.civitaiKey.trim(),
+  modal: s => !!(s.modalUrl.trim() && s.modalKey.trim()),
+  fal: s => !!s.falKey.trim(),
+  runpod: s => !!(s.runpodKey.trim() && s.runpodEndpoint.trim()),
+  demo: () => true,
+};
+
+/** Providers to try for a mode, most preferred first. Demo is only used if already chosen. */
+const MODE_PROVIDER_ORDER = ['modal', 'civitai', 'fal', 'runpod'];
+
+/**
+ * The provider to use for a mode: the one last used for it, else the current one, else the
+ * first that makes it and is set up. If none is set up, the first that makes it (the hint
+ * under the switch then says to add it in Settings).
+ */
+function providerForMode(mode) {
+  const candidates = [...new Set([settings.modeProviders[mode], settings.provider, ...MODE_PROVIDER_ORDER])]
+    .map(id => PROVIDERS[id])
+    .filter(provider => provider?.modes.includes(mode));
+  return candidates.find(provider => PROVIDER_READY[provider.id](settings)) ?? candidates[0];
+}
+
+/**
+ * Switches what Generate makes. Picks the provider for the mode, then (on Modal) the model
+ * last chosen in that mode, or "Every model" if that was the last choice.
+ */
+function switchMode(mode) {
+  if (!MODES[mode] || mode === currentMode()) return;
+  rememberChoices(); // so switching back returns to the provider and model in use now
+  const provider = providerForMode(mode);
+  settings.provider = provider.id;
+  if (provider.id === 'modal') {
+    const pick = settings.modalPicks[mode];
+    const models = modalModelsInMode(mode);
+    settings.modalCompareAll = pick === EVERY_MODEL;
+    settings.modalModel = models.some(m => m.id === pick) ? pick : models[0].id;
+  } else if (provider.id === 'demo') {
+    settings.demoMode = mode;
+  }
+  rememberChoices();
+  updateProviderLine();
+}
+
+/** Notes the provider and Modal model now in use for the current mode, and saves settings. */
+function rememberChoices() {
+  const mode = currentMode();
+  settings.modeProviders[mode] = settings.provider;
+  if (settings.provider === 'modal') {
+    settings.modalPicks[mode] = isModalCompareAll(settings) ? EVERY_MODEL : settings.modalModel;
+  }
+  saveSettings(settings);
+}
+
+/** Words on the form that depend on the mode. */
+const MODE_FORM_TEXT = {
+  furry: { promptLabel: 'Describe the image', placeholder: 'fox, anthro, explorer outfit, jungle ruins, sunbeams' },
+  normal: {
+    promptLabel: 'Describe the image',
+    placeholder: 'A lighthouse on a rocky coast at dusk, waves crashing, warm light in the windows, photo',
+  },
+  video: {
+    promptLabel: 'Describe the video: the scene, what moves, and any sounds',
+    placeholder: 'A red fox trots through fresh snow toward the camera, breath steaming, slow tracking shot, birdsong',
+  },
+};
+
 /*
  * The main page's model switcher. Each provider with a model list, and the setting that
  * holds its choice (the same one the Settings dialog edits). RunPod and Demo have none.
+ * Modal lists only the models of the current mode.
  */
 const MODEL_CHOICES = {
   civitai: { models: () => CIVITAI_MODELS, settingKey: 'civitaiModel' },
-  modal: { models: () => MODAL_MODELS, settingKey: 'modalModel' },
+  modal: { models: () => modalModelsInMode(currentMode()), settingKey: 'modalModel' },
   fal: { models: () => FAL_MODELS, settingKey: 'falModel' },
 };
 
@@ -908,7 +1141,9 @@ function updateModelSwitcher() {
     // The Settings label says "set below"; here the link lives in Settings.
     model.id === 'custom' ? 'Other Civitai model (link in Settings)' : model.label, model.id)));
   if (settings.provider === 'modal') {
-    el.modelSelect.append(new Option(`Every model (one image each, ${MODAL_MODELS.length} images)`, EVERY_MODEL));
+    const { noun, nouns } = MODES[currentMode()];
+    const count = modalCompareModels(settings).length;
+    el.modelSelect.append(new Option(`Every model (one ${noun} each, ${count} ${nouns})`, EVERY_MODEL));
   }
   el.modelSelect.value = isModalCompareAll(settings) ? EVERY_MODEL : settings[choice.settingKey];
   if (el.modelSelect.selectedIndex < 0) el.modelSelect.selectedIndex = 0; // saved id no longer listed
@@ -924,19 +1159,36 @@ function switchModel() {
     settings[choice.settingKey] = el.modelSelect.value;
     if (settings.provider === 'modal') settings.modalCompareAll = false;
   }
-  saveSettings(settings);
+  rememberChoices();
   updateProviderLine();
   // "Other Civitai model" needs a link: open Settings if there isn't one yet.
   if (el.modelSelect.value === 'custom' && !settings.civitaiCustomModel) openSettings();
 }
 
+/** Refreshes everything on the main page that depends on the provider, mode and model. */
 function updateProviderLine() {
-  updateModelSwitcher(); // keeps the main page's switcher in step with Settings
-  showImageCount(settings.imageCount ?? 1); // the Images chips hide in "Every model" mode
   const provider = PROVIDERS[settings.provider];
   const options = modelOptions();
+  const mode = currentMode();
+
+  // The mode switch, and a note when the provider for it still needs setting up.
+  const modeInput = el.modeChips.querySelector(`input[value="${mode}"]`);
+  if (modeInput) modeInput.checked = true;
+  el.modeHint.hidden = PROVIDER_READY[provider.id](settings);
+  el.modeHint.textContent = `${MODES[mode].label} mode runs on ${provider.label}: `
+    + 'add its details in Settings (the gear, top right) first.';
+  el.promptLabel.textContent = MODE_FORM_TEXT[mode].promptLabel;
+  el.prompt.placeholder = MODE_FORM_TEXT[mode].placeholder;
+
+  updateModelSwitcher(); // keeps the main page's switcher in step with Settings
+  showImageCount(settings.imageCount ?? 1); // the count chips hide in "Every model" mode
+  showSizeHint();
   el.providerLine.textContent = `Using ${provider.describe(settings)}`;
   el.steps.placeholder = String(provider.defaultSteps(settings));
+  // Steps only show when at least one model in use lets them be changed.
+  const modelsInUse = isModalCompareAll(settings) ? modalCompareModels(settings) : [null];
+  el.stepsField.hidden = modelsInUse.every(model =>
+    modelOptions(model ? { ...settings, modalModel: model.id } : settings).fixedSteps);
 
   el.checkpointOnly.forEach(row => { row.hidden = !options.isCheckpoint; });
   el.guidance.placeholder = options.guidance != null ? String(options.guidance) : '';
@@ -951,6 +1203,10 @@ function updateProviderLine() {
     : options.qualityTags || 'This model has no quality tags set.';
   el.useQualityTags.disabled = !options.qualityTags;
 }
+
+/* ------------------------------------------------------------------ */
+/* Settings dialog                                                     */
+/* ------------------------------------------------------------------ */
 
 function showProviderFields(providerId) {
   document.querySelectorAll('[data-provider]').forEach(section => {
@@ -1004,7 +1260,7 @@ function saveSettingsFromDialog(event) {
     runpodEndpoint: el.sRunpodEndpoint.value.trim(),
     runpodTemplate: template,
   };
-  saveSettings(settings);
+  rememberChoices(); // a model picked here may be of another mode: the main page follows it
   updateProviderLine();
   el.dialog.close();
   hideError();
@@ -1043,7 +1299,13 @@ function showCustomModelField() {
 function populateModelList() {
   el.sFalModel.replaceChildren(...FAL_MODELS.map(model => new Option(model.label, model.id)));
   el.sCivitaiModel.replaceChildren(...CIVITAI_MODELS.map(model => new Option(model.label, model.id)));
-  el.sModalModel.replaceChildren(...MODAL_MODELS.map(model => new Option(model.label, model.id)));
+  // Modal's models, grouped by mode.
+  el.sModalModel.replaceChildren(...Object.entries(MODES).map(([mode, { label }]) => {
+    const group = document.createElement('optgroup');
+    group.label = label;
+    group.append(...modalModelsInMode(mode).map(model => new Option(model.label, model.id)));
+    return group;
+  }));
 }
 
 /* ------------------------------------------------------------------ */
@@ -1051,10 +1313,21 @@ function populateModelList() {
 /* ------------------------------------------------------------------ */
 
 function bindEvents() {
-  // Size the preview to the real image, in case the provider returned a different shape.
+  // Size the preview to the real image or video, in case the provider returned a different shape.
   el.image.addEventListener('load', () => {
     if (el.image.naturalWidth) el.stage.style.aspectRatio = `${el.image.naturalWidth} / ${el.image.naturalHeight}`;
   });
+  el.video.addEventListener('loadedmetadata', () => {
+    if (el.video.videoWidth) el.stage.style.aspectRatio = `${el.video.videoWidth} / ${el.video.videoHeight}`;
+  });
+  el.video.addEventListener('play', updateVideoButtons);
+  el.video.addEventListener('pause', updateVideoButtons);
+  el.play.addEventListener('click', togglePlay);
+  el.sound.addEventListener('click', toggleSound);
+
+  // Furry / Normal / Video.
+  el.modeChips.addEventListener('change', event => switchMode(event.target.value));
+  document.querySelectorAll('input[name="size"]').forEach(input => input.addEventListener('change', showSizeHint));
 
   el.form.addEventListener('submit', event => { event.preventDefault(); startGeneration(); });
   el.cancel.addEventListener('click', cancelGeneration);
@@ -1062,8 +1335,8 @@ function bindEvents() {
   el.reuse.addEventListener('click', reuseCurrent);
   el.remove.addEventListener('click', deleteCurrent);
 
-  // Paging: swipe the image, tap the arrows, or use the arrow keys.
-  attachSwipe(el.stage, el.image, {
+  // Paging: swipe the image or video, tap the arrows, or use the arrow keys.
+  attachSwipe(el.stage, el.media, {
     canSwipe: () => !activeRun && !!currentItem,
     hasPage: step => !!pageAt(step),
     turnPage: showPage,

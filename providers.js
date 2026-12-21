@@ -211,6 +211,35 @@ function fillTemplate(templateText, job) {
   return fill(template);
 }
 
+/** Turns base64 text into a Blob of the given type (for files sent inside JSON). */
+function base64ToBlob(b64, type) {
+  const bytes = Uint8Array.from(atob(b64), ch => ch.charCodeAt(0));
+  return new Blob([bytes], { type });
+}
+
+/* ------------------------------------------------------------------ */
+/* Modes and sizes, shared by all providers                            */
+/* ------------------------------------------------------------------ */
+
+/**
+ * The three kinds of thing the app makes (the switch above the model menu). Each model has a
+ * `mode`; each provider lists the modes it offers in `modes`.
+ */
+const MODES = {
+  furry: { label: 'Furry', noun: 'image', nouns: 'images' },
+  normal: { label: 'Normal', noun: 'image', nouns: 'images' },
+  video: { label: 'Video', noun: 'video', nouns: 'videos' },
+};
+
+/**
+ * Width and height for each Shape chip. A model lists its own `sizes` when it is made for
+ * other sizes (Qwen-Image draws at about 2048 pixels; video models at about 540p).
+ */
+const DEFAULT_SIZES = { square: [1024, 1024], portrait: [768, 1344], landscape: [1344, 768] };
+const QWEN_SIZES = { square: [2048, 2048], portrait: [1536, 2752], landscape: [2752, 1536] };
+const LTX_SIZES = { square: [704, 704], portrait: [544, 960], landscape: [960, 544] };
+const KANDINSKY_SIZES = { square: [640, 640], portrait: [480, 864], landscape: [864, 480] };
+
 /* ------------------------------------------------------------------ */
 /* fal.ai — serverless GPUs, pay per image. Docs: https://docs.fal.ai  */
 /* General-purpose FLUX models. (fal retired its endpoint for custom  */
@@ -220,7 +249,7 @@ function fillTemplate(templateText, job) {
 const FAL_MODELS = [
   { id: 'fal-ai/flux/schnell', label: 'FLUX.1 [schnell]: fast, general purpose', shortName: 'FLUX.1 schnell', steps: 4 },
   { id: 'fal-ai/flux/dev', label: 'FLUX.1 [dev]: general purpose, higher quality', shortName: 'FLUX.1 dev', steps: 28 },
-];
+].map(model => ({ mode: 'normal', ...model }));
 
 /** The chosen model's settings (falls back to the first model if the saved one was removed). */
 function falModelFor(settings) {
@@ -230,6 +259,7 @@ function falModelFor(settings) {
 const FalProvider = {
   id: 'fal',
   label: 'fal.ai',
+  modes: ['normal'],
 
   describe(settings) {
     return `fal.ai · ${falModelFor(settings).shortName}`;
@@ -237,6 +267,10 @@ const FalProvider = {
 
   defaultSteps(settings) {
     return falModelFor(settings).steps;
+  },
+
+  modelOptions() {
+    return { isCheckpoint: false, guidance: null, negative: '', qualityTags: '', mode: 'normal', sizes: DEFAULT_SIZES, fixedSteps: false };
   },
 
   /** fal's auth headers, read from settings each time so keys aren't stored in tickets. */
@@ -381,7 +415,7 @@ const CIVITAI_MODELS = [
     qualityTags: '',
     negative: '',
   },
-].map(model => ({ steps: 28, guidance: 5.5, scheduler: 'eulerA', clipSkip: 2, ...model }));
+].map(model => ({ mode: 'furry', steps: 28, guidance: 5.5, scheduler: 'eulerA', clipSkip: 2, ...model }));
 
 function civitaiModelFor(settings) {
   return CIVITAI_MODELS.find(m => m.id === settings.civitaiModel) ?? CIVITAI_MODELS[0];
@@ -418,6 +452,7 @@ function civitaiBlockedError(image) {
 const CivitaiProvider = {
   id: 'civitai',
   label: 'Civitai',
+  modes: ['furry'],
 
   describe(settings) {
     const model = civitaiModelFor(settings);
@@ -431,7 +466,10 @@ const CivitaiProvider = {
   /** These are Stable Diffusion XL checkpoints: they take a negative prompt, CFG and quality tags. */
   modelOptions(settings) {
     const model = civitaiModelFor(settings);
-    return { isCheckpoint: true, guidance: model.guidance, negative: model.negative, qualityTags: model.qualityTags };
+    return {
+      isCheckpoint: true, guidance: model.guidance, negative: model.negative, qualityTags: model.qualityTags,
+      mode: 'furry', sizes: DEFAULT_SIZES, fixedSteps: false,
+    };
   },
 
   headers(settings) {
@@ -548,28 +586,71 @@ const CivitaiProvider = {
 /* ------------------------------------------------------------------ */
 /* Modal — your own GPU service (see modal_service/ in this repo).    */
 /* A GPU starts for each request and shuts down soon after; you pay   */
-/* Modal per second of GPU time.                                      */
+/* Modal per second of GPU time. It runs all three modes.             */
 /* ------------------------------------------------------------------ */
 
-/** Models the Modal service can run: the furry checkpoints, with the same defaults as on Civitai. */
-const MODAL_MODELS = CIVITAI_MODELS.filter(m => m.air);
+/*
+ * Normal models on Modal: general-purpose image models from Hugging Face. The ids match
+ * HUB_MODELS in modal_service/app.py. These are distilled ("turbo") models with fixed steps
+ * and no negative prompt or CFG, except Qwen-Image 2.1, whose steps can be changed.
+ */
+const MODAL_NORMAL_MODELS = [
+  { id: 'qwen-image-2.1-turbo', label: 'Qwen-Image 2.1 Turbo: best all-rounder, fast', shortName: 'Qwen-Image 2.1 Turbo', steps: 8, sizes: QWEN_SIZES },
+  { id: 'qwen-image-2.1', label: 'Qwen-Image 2.1: top quality, slower', shortName: 'Qwen-Image 2.1', steps: 40, fixedSteps: false, sizes: QWEN_SIZES },
+  { id: 'z-image-turbo', label: 'Z-Image Turbo: photo-real, fast', shortName: 'Z-Image Turbo', steps: 9 },
+  { id: 'ernie-image-turbo', label: 'ERNIE-Image Turbo: rich scenes, improves short prompts', shortName: 'ERNIE-Image Turbo', steps: 8 },
+  { id: 'flux2-klein-4b', label: 'FLUX.2 [klein] 4B: quickest', shortName: 'FLUX.2 klein 4B', steps: 4 },
+].map(model => ({ mode: 'normal', fixedSteps: true, sizes: DEFAULT_SIZES, ...model }));
+
+/** Video models on Modal: 5-second clips with sound, at about 540p. */
+const MODAL_VIDEO_MODELS = [
+  { id: 'ltx-2.3-fast', label: 'LTX-2.3: fast, good sound', shortName: 'LTX-2.3', steps: 8, sizes: LTX_SIZES },
+  { id: 'kandinsky-6-pro', label: 'Kandinsky 6 Pro: best quality, slower', shortName: 'Kandinsky 6 Pro', steps: 10, sizes: KANDINSKY_SIZES },
+  { id: 'kandinsky-6-lite', label: 'Kandinsky 6 Lite: quick drafts', shortName: 'Kandinsky 6 Lite', steps: 10, sizes: KANDINSKY_SIZES },
+].map(model => ({ mode: 'video', fixedSteps: true, ...model }));
+
+/** Every model the Modal service can run: the furry checkpoints (with the same defaults as on Civitai), then the rest. */
+const MODAL_MODELS = [...CIVITAI_MODELS.filter(m => m.air), ...MODAL_NORMAL_MODELS, ...MODAL_VIDEO_MODELS];
 
 function modalModelFor(settings) {
   return MODAL_MODELS.find(m => m.id === settings.modalModel) ?? MODAL_MODELS[0];
 }
 
-/** True when Generate should make one image with each Modal model ("Every model" in the switcher). */
+/** The Modal models of one mode, in menu order. */
+function modalModelsInMode(mode) {
+  return MODAL_MODELS.filter(m => m.mode === mode);
+}
+
+/** True when Generate should make one image (or video) with each model of the chosen mode ("Every model"). */
 function isModalCompareAll(settings) {
   return settings.provider === 'modal' && settings.modalCompareAll === true;
 }
 
+/** The models "Every model" runs: all of the chosen model's mode. */
+function modalCompareModels(settings) {
+  return modalModelsInMode(modalModelFor(settings).mode);
+}
+
+/** How long a GPU of each mode usually takes to start, for the waiting message. */
+const MODAL_START_TIMES = {
+  furry: { usual: 'usually 10–30 seconds', patienceMs: 60_000 },
+  normal: { usual: 'about 1 minute: the model is large', patienceMs: 3 * 60_000 },
+  video: { usual: '2–4 minutes: video models are very large', patienceMs: 6 * 60_000 },
+};
+
 const ModalProvider = {
   id: 'modal',
   label: 'Modal',
+  modes: ['furry', 'normal', 'video'],
 
   describe(settings) {
-    if (isModalCompareAll(settings)) return `Modal · every model (${MODAL_MODELS.length} images)`;
-    return `Modal · ${modalModelFor(settings).label}`;
+    if (isModalCompareAll(settings)) {
+      const models = modalCompareModels(settings);
+      const { nouns } = MODES[models[0].mode];
+      return `Modal · every ${MODES[models[0].mode].label.toLowerCase()} model (${models.length} ${nouns})`;
+    }
+    const model = modalModelFor(settings);
+    return `Modal · ${model.shortName ?? model.label}`;
   },
 
   defaultSteps(settings) {
@@ -578,7 +659,16 @@ const ModalProvider = {
 
   modelOptions(settings) {
     const model = modalModelFor(settings);
-    return { isCheckpoint: true, guidance: model.guidance, negative: model.negative, qualityTags: model.qualityTags };
+    return {
+      // Only the furry SDXL checkpoints take a negative prompt, CFG and quality tags.
+      isCheckpoint: model.mode === 'furry',
+      guidance: model.guidance ?? null,
+      negative: model.negative ?? '',
+      qualityTags: model.qualityTags ?? '',
+      mode: model.mode,
+      sizes: model.sizes ?? DEFAULT_SIZES,
+      fixedSteps: model.fixedSteps === true,
+    };
   },
 
   /** The service address from Settings, checked and without a trailing slash. */
@@ -603,46 +693,60 @@ const ModalProvider = {
     const model = MODAL_MODELS.find(m => m.id === job.modelId) ?? modalModelFor(settings);
     const body = {
       prompt: job.prompt,
-      // Same rule as Civitai: the safety filter steers away from mature results.
-      negative_prompt: settings.safetyFilter === false
-        ? (job.negativePrompt ?? '')
-        : [job.negativePrompt, SAFE_NEGATIVE].filter(Boolean).join(', '),
       model: model.id,
       width: job.width,
       height: job.height,
       steps: job.steps,
-      guidance: job.guidance ?? model.guidance,
       seed: job.seed,
     };
+    if (model.mode === 'furry') {
+      // Same rule as Civitai: the safety filter steers away from mature results.
+      body.negative_prompt = settings.safetyFilter === false
+        ? (job.negativePrompt ?? '')
+        : [job.negativePrompt, SAFE_NEGATIVE].filter(Boolean).join(', ');
+      body.guidance = job.guidance ?? model.guidance;
+    }
     const started = await requestJson(`${base}/generate`, {
       method: 'POST', headers: this.headers(settings), body: JSON.stringify(body), signal,
     }, 'Modal');
     if (!started?.call_id) throw new ProviderError('Modal accepted the request but sent back no job ID.');
-    return { base, callId: started.call_id, modelName: model.label };
+    return { base, callId: started.call_id, modelName: model.shortName ?? model.label, kind: model.mode };
   },
 
   async wait(ticket, settings, onStatus, signal) {
     const headers = this.headers(settings);
     const url = `${ticket.base}/result/${encodeURIComponent(ticket.callId)}`;
+    const start = MODAL_START_TIMES[ticket.kind] ?? MODAL_START_TIMES.furry;
+    const noun = ticket.kind === 'video' ? 'video' : 'image';
 
-    // When every GPU type is busy, Modal queues the job until one frees up; after a
-    // minute, say so rather than promising a quick start.
+    // When every GPU type is busy, Modal queues the job until one frees up; after the usual
+    // start-up time, say so rather than promising a quick start.
     const waitStartedAt = Date.now();
     const done = await pollUntil(async () => {
       const result = await requestJson(url, { headers, signal }, 'Modal');
       if (result?.status === 'done') return result;
       // The job itself failed on the GPU; retrying won't help.
-      if (result?.status === 'failed') throw new ProviderError(`Modal couldn't make the image: ${result.error || 'unknown error'}`);
+      if (result?.status === 'failed') throw new ProviderError(`Modal couldn't make the ${noun}: ${result.error || 'unknown error'}`);
       if (result?.stage === 'running' && result.steps) {
-        onStatus('running', `The GPU is generating your image (step ${result.step} of ${result.steps})…`);
-      } else if (Date.now() - waitStartedAt < 60_000) {
-        onStatus('queue', 'Starting a GPU on Modal (usually 10–30 seconds)…');
+        onStatus('running', `The GPU is generating your ${noun} (step ${result.step} of ${result.steps})…`);
+      } else if (result?.stage === 'encoding') {
+        onStatus('running', 'Putting the video and its sound together…');
+      } else if (Date.now() - waitStartedAt < start.patienceMs) {
+        onStatus('queue', `Starting a GPU on Modal (${start.usual})…`);
       } else {
-        onStatus('queue', 'Still waiting for Modal to free up a GPU. The first image after a deploy also takes a few minutes to load the model. You can close the app; the image will be here when you come back.');
+        onStatus('queue', `Still waiting for Modal to free up a GPU. The first ${noun} after a deploy also takes a few minutes longer. You can close the app; it will be here when you come back.`);
       }
       return null;
     }, signal, troubleReporter(onStatus, 'running'));
 
+    if (done.video) {
+      return {
+        videoBlob: base64ToBlob(done.video, 'video/mp4'),
+        posterBlob: done.poster ? base64ToBlob(done.poster, 'image/jpeg') : null,
+        seed: done.seed,
+        model: ticket.modelName,
+      };
+    }
     if (!done.image) throw new ProviderError('Modal finished but returned no image.');
     return { imageUrl: `data:image/jpeg;base64,${done.image}`, seed: done.seed, model: ticket.modelName };
   },
@@ -675,6 +779,7 @@ const RUNPOD_DEFAULT_TEMPLATE = JSON.stringify({
 const RunPodProvider = {
   id: 'runpod',
   label: 'RunPod Serverless',
+  modes: ['normal'],
 
   describe(settings) {
     return `RunPod · ${settings.runpodEndpoint || 'no endpoint set'}`;
@@ -762,6 +867,7 @@ const RunPodProvider = {
 const DemoProvider = {
   id: 'demo',
   label: 'Demo (no GPU, no cost)',
+  modes: ['furry', 'normal'],
 
   describe() {
     return 'Demo mode: no GPU is used';

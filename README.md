@@ -1,7 +1,20 @@
 # GPU Image
 
-A phone-friendly web app that rents a cloud GPU, generates an image from your prompt,
-downloads it to your phone and shows it. It can be installed to your home screen like an app.
+A phone-friendly web app that rents a cloud GPU, generates an image (or a short video) from
+your prompt, downloads it to your phone and shows it. It can be installed to your home screen
+like an app.
+
+**Furry, Normal or Video.** The switch at the top of the form picks what to make:
+
+- **Furry**: furry-art models (Stable Diffusion XL checkpoints such as Lox's Furry Land), on
+  Civitai or your own Modal service.
+- **Normal**: general-purpose image models (Qwen-Image 2.1, Z-Image, ERNIE-Image, FLUX.2),
+  on your Modal service (or FLUX.1 on fal.ai).
+- **Video**: 5-second clips with sound (LTX-2.3, Kandinsky 6), on your Modal service.
+
+Each mode has its own model menu, and the app remembers your provider and model for each: tap
+Furry and you're back on the furry model you used last. If a mode needs a provider you haven't
+set up yet (Video needs Modal), a note under the switch says so.
 
 ## How it works
 
@@ -22,15 +35,25 @@ either: the app keeps retrying, and the image arrives when you're back. Civitai 
 results for a long time; Modal keeps them for about a day; RunPod keeps them for about 30 minutes after a job finishes, so
 reopen within that window. Saved jobs older than a day are forgotten.
 
-**Several images at once.** Pick **Images: 1–4** under Shape. Each image gets its own seed
+**Several images at once.** Pick **Images: 1–4** under Shape (**Videos: 1–4** in Video mode). Each image gets its own seed
 (with a seed typed in under Advanced, the batch uses seed, seed+1, …, so it can be repeated)
 and is billed separately. Images appear one at a time as they finish, and a batch survives
 closing the app just like a single image. If one image fails, the others still arrive.
 
-**Comparing models (Modal).** Choose **Every model** in the Model menu to make one image with
-each Modal model from the same prompt and seed. Each model uses its own recommended tags,
-negative prompt and CFG (anything typed under Advanced applies to all). Swipe through the
-results to compare; each is labelled with its model.
+**Comparing models (Modal).** Choose **Every model** in the Model menu to make one image (or
+video) with each Modal model of the current mode, from the same prompt and seed. Each model
+uses its own size for the chosen shape, and its own recommended tags, negative prompt and CFG
+(anything typed under Advanced applies to all). Swipe through the results to compare; each is
+labelled with its model.
+
+**Shape and size.** Square, Portrait and Landscape give each model the size it was made for:
+1024×1024 (and 768×1344) for most image models, 2048×2048 (and 1536×2752) for Qwen-Image,
+about 540p for video. The size is shown under the Shape chips.
+
+**Videos.** A finished video plays on a loop, silently at first (phones only autoplay silent
+video): tap **Sound off** to hear it, **Pause** to stop it. Swipe between videos and images as
+usual; videos have a ▶ badge in History. **Save to phone** shares the MP4 ("Save Video" on
+iPhone).
 
 **Swiping through images.** Images run oldest to newest, like a camera roll: swipe the big
 image right for older images and left for newer ones, or tap the ‹ › arrows (arrow keys work
@@ -59,8 +82,8 @@ No GPU is left running between images: you pay per image or per second of GPU ti
 | Provider | What you need | Cost (roughly) |
 |---|---|---|
 | **Civitai** (default, furry models) | Civitai API key + Buzz on your Civitai account | About 3 Buzz per image (1,000 Buzz = $1) |
-| **Modal** (your own GPU service, same furry models) | A Modal account + a one-time deploy from GitHub: see [`modal_service/README.md`](modal_service/README.md) | About 1–2¢ per image |
-| **fal.ai** (FLUX, general purpose) | API key from https://fal.ai/dashboard/keys | FLUX schnell is about $0.003 per megapixel |
+| **Modal** (your own GPU service: furry, normal and video models) | A Modal account + a one-time deploy from GitHub: see [`modal_service/README.md`](modal_service/README.md) | Furry about 1–2¢ per image, Normal a few cents, Video roughly 10–40¢ per clip |
+| **fal.ai** (FLUX.1, normal images) | API key from https://fal.ai/dashboard/keys | FLUX schnell is about $0.003 per megapixel |
 | **RunPod Serverless** | API key + an endpoint ID (a public one, or one you deployed) | Per second of GPU time |
 | **Demo** | Nothing | Free. Draws a placeholder locally, so you can try the app |
 
@@ -92,13 +115,37 @@ fal.ai, but fal retired its endpoint for custom models in late 2026.)
 
 ### Your own GPU service (Modal)
 
-`modal_service/` is a small server that runs the same Civitai checkpoints on a GPU you rent by
-the second from Modal. It has no content filter of its own and needs no Buzz; the app's
-**Safety filter** switch still adds safe-content words to the negative prompt when it's on.
-The GPU starts when you tap Generate (about 10–30 seconds with the memory snapshot) and
-shuts down 30 seconds after the image is done. You deploy it once from your phone with the
-**Deploy GPU service to Modal** GitHub Action. Step-by-step instructions are in
-[`modal_service/README.md`](modal_service/README.md).
+`modal_service/` is a small server that runs all three modes on GPUs you rent by the second
+from Modal: the same furry checkpoints as Civitai, plus the Normal and Video models below. It
+needs no Buzz. A GPU starts when you tap Generate and shuts down 30 seconds after the last
+result. You deploy it once from your phone with the **Deploy GPU service to Modal** GitHub
+Action. Step-by-step instructions are in [`modal_service/README.md`](modal_service/README.md).
+
+**Normal models** (general-purpose images; run on an L40S, A100 or H100 GPU):
+
+| Model | Good at | Hugging Face page | Licence |
+|---|---|---|---|
+| **Qwen-Image 2.1 Turbo** (default) | Best all-rounder: follows long prompts, draws text, 2048-pixel images in 8 steps | [Qwen/Qwen-Image-2.1-Turbo](https://huggingface.co/Qwen/Qwen-Image-2.1-Turbo) | Qwen research licence (personal, non-commercial use) |
+| **Qwen-Image 2.1** | Highest quality, 40 steps (Steps can be changed), slower | [Qwen/Qwen-Image-2.1](https://huggingface.co/Qwen/Qwen-Image-2.1) | Qwen research licence |
+| **Z-Image Turbo** | Photo-realistic people and places, 9 steps | [Tongyi-MAI/Z-Image-Turbo](https://huggingface.co/Tongyi-MAI/Z-Image-Turbo) | Apache 2.0 |
+| **ERNIE-Image Turbo** | Busy scenes; expands short prompts for you | [baidu/ERNIE-Image-Turbo](https://huggingface.co/baidu/ERNIE-Image-Turbo) | Apache 2.0 |
+| **FLUX.2 [klein] 4B** | Quickest (4 steps), good for drafts | [black-forest-labs/FLUX.2-klein-4B](https://huggingface.co/black-forest-labs/FLUX.2-klein-4B) | Apache 2.0 |
+
+**Video models** (5 seconds at 24 fps with sound, about 540p; run on an H200 or B200 GPU):
+
+| Model | Good at | Hugging Face page | Licence |
+|---|---|---|---|
+| **LTX-2.3** (default) | Fastest, with matching sound and speech | [diffusers/LTX-2.3-Distilled-Diffusers](https://huggingface.co/diffusers/LTX-2.3-Distilled-Diffusers) | LTX-2 open licence (free for personal use) |
+| **Kandinsky 6 Pro** | Best motion and detail, slower | [kandinskylab/Kandinsky-6.0-Pro-distill-5s-Diffusers](https://huggingface.co/kandinskylab/Kandinsky-6.0-Pro-distill-5s-Diffusers) | MIT |
+| **Kandinsky 6 Lite** | Quick drafts | [kandinskylab/Kandinsky-6.0-Lite-distill-5s-Diffusers](https://huggingface.co/kandinskylab/Kandinsky-6.0-Lite-distill-5s-Diffusers) | MIT |
+
+These Normal and Video models are "distilled": they make a result in a few steps and take no
+negative prompt or CFG, so Advanced shows only Seed (plus Steps for Qwen-Image 2.1). Describe
+what you want in plain sentences; for video, say what moves and what can be heard.
+
+**Safety filter on Modal:** for the Furry models the switch adds safe-content words to the
+negative prompt. The Normal and Video models have no negative prompt, so **the filter has no
+effect on them**: nothing filters what they make.
 
 For RunPod, the JSON sent to the worker is editable in Settings, because each worker expects
 different input. The app finds the image in the worker's output whether it's a URL or base64.
@@ -138,12 +185,16 @@ and set a spending limit at the provider to be safe.
 | `swipe.js` | The sideways swipe gesture used to page through images |
 | `sw.js` | Service worker: offline start and home-screen install (caches only the app's own files) |
 | `manifest.webmanifest`, `icon*.png`, `icon.svg` | Home-screen name and icons |
-| `modal_service/app.py` | The GPU server deployed to Modal: downloads checkpoints, generates images, small web API |
+| `modal_service/app.py` | The GPU server deployed to Modal: downloads the models, generates images and videos, small web API |
 | `modal_service/README.md` | Setup steps for the Modal service |
-| `.github/workflows/deploy-modal.yml` | GitHub Action that downloads the models and deploys the Modal service |
+| `.github/workflows/deploy-modal.yml` | GitHub Action that deploys the Modal service and downloads the models |
+| `.github/workflows/test-modal.yml` | GitHub Action that makes one test image or video with each model and keeps them for 3 days |
 
-**Adding a provider:** add an object with `id`, `label`, `describe()`, `defaultSteps()`,
-`submit()`, `wait()` and `cancel()` to `providers.js`, register it in `PROVIDERS`, and add an `<option>` plus its
-settings fields (marked `data-provider="<id>"`) in `index.html`.
+**Adding a provider:** add an object with `id`, `label`, `modes` (which of `furry`, `normal`,
+`video` it makes), `describe()`, `defaultSteps()`, `submit()`, `wait()` and `cancel()` (plus
+`modelOptions()` if its models differ in sizes or options) to `providers.js`, register it in
+`PROVIDERS` and in `PROVIDER_READY` in `app.js`, and add an `<option>` plus its settings fields
+(marked `data-provider="<id>"`) in `index.html`. `wait()` returns `{ imageUrl }` or
+`{ imageBlob }` for an image, `{ videoBlob, posterBlob }` for a video.
 
 **After changing files:** bump `CACHE_NAME` in `sw.js` so installed copies pick up the change.

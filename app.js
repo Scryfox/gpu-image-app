@@ -25,6 +25,7 @@ const DEFAULT_SETTINGS = {
   runpodEndpoint: RUNPOD_DEFAULT_ENDPOINT,
   runpodTemplate: RUNPOD_DEFAULT_TEMPLATE,
   imageCount: 1,          // images per Generate tap (the "Images" chips)
+  modalCompareAll: false, // Modal: one image with each model per tap ("Every model")
 };
 
 /** Most images one Generate tap can make. */
@@ -126,6 +127,7 @@ const el = {
   modelLabel: $('modelLabel'),
   modelSelect: $('modelSelect'),
   countHint: $('countHint'),
+  countChips: $('countChips'),
   steps: $('steps'),
   seed: $('seed'),
   seedLock: $('seedLock'),
@@ -227,7 +229,13 @@ function selectedCount() {
 function showImageCount(count) {
   const input = document.querySelector(`input[name="count"][value="${count}"]`);
   if (input) input.checked = true;
-  el.countHint.hidden = count <= 1;
+  // In "Every model" mode the number of images is the number of models.
+  const everyModel = isModalCompareAll(settings);
+  el.countChips.hidden = everyModel;
+  el.countHint.hidden = !everyModel && count <= 1;
+  el.countHint.textContent = everyModel
+    ? `One image with each of the ${MODAL_MODELS.length} models, all with the same seed. Each is billed separately.`
+    : 'Each image gets its own seed and is billed separately. They appear one at a time as they finish.';
 }
 
 function selectedSize() {
@@ -308,25 +316,8 @@ async function startGeneration() {
   }
   const provider = PROVIDERS[settings.provider];
   const options = modelOptions();
-  const { width, height } = selectedSize();
-  // Always choose seeds here, so the same images can be made again later. With a seed typed
-  // in, a batch uses seed, seed+1, seed+2…, so the whole batch can be repeated.
-  const seedInput = parseInt(el.seed.value, 10);
-  const count = selectedCount();
-  const seeds = Array.from({ length: count }, (_, i) =>
-    Number.isFinite(seedInput) ? seedInput + i : Math.floor(Math.random() * 2 ** 31));
-  const guidanceInput = parseFloat(el.guidance.value);
-  const negativePrompt = el.negative.value.trim() || options.negative;
-  const addTags = options.isCheckpoint && el.useQualityTags.checked && options.qualityTags;
-  const baseJob = {
-    // Quality tags go first: that's where tag-trained models weigh them most.
-    prompt: addTags ? `${options.qualityTags}, ${prompt}` : prompt,
-    negativePrompt,
-    guidance: Number.isFinite(guidanceInput) ? guidanceInput : options.guidance,
-    width,
-    height,
-    steps: parseInt(el.steps.value, 10) || provider.defaultSteps(settings),
-  };
+  const plans = planJobs(provider, prompt);
+  const count = plans.length;
 
   // Everything needed to finish these images later, even after the app is closed.
   const record = {
@@ -339,7 +330,7 @@ async function startGeneration() {
     display: {
       prompt,
       negativePrompt: options.isCheckpoint ? el.negative.value.trim() : '',
-      guidance: options.isCheckpoint && el.guidance.value ? baseJob.guidance : null,
+      guidance: options.isCheckpoint && el.guidance.value ? plans[0].job.guidance : null,
     },
   };
 
@@ -353,10 +344,10 @@ async function startGeneration() {
     setStage('queue', count > 1
       ? `Sending request ${index} of ${count} to ${provider.label}…`
       : `Sending your request to ${provider.label}…`);
-    const job = { ...baseJob, seed: seeds[index - 1] };
+    const { job, label } = plans[index - 1];
     try {
       const ticket = await provider.submit(job, settings, signal);
-      record.entries.push({ index, job, ticket });
+      record.entries.push({ index, job, ticket, label });
       savePending(record);
     } catch (err) {
       if (err.name === 'AbortError') {
@@ -365,6 +356,18 @@ async function startGeneration() {
         endRun();
         showError('Cancelled.');
         return;
+      }
+      if (label) {
+        // "Every model" mode: one model failing to start (e.g. not downloaded) doesn't stop the others.
+        record.problems.push(`${label}: ${errorMessage(err)}`);
+        if (index < count) continue;
+        if (record.entries.length === 0) {
+          endRun();
+          showError(record.problems.join('\n'));
+          return;
+        }
+        savePending(record);
+        break;
       }
       if (record.entries.length === 0) {
         // Nothing started: same as a single failed image.
@@ -379,6 +382,52 @@ async function startGeneration() {
     }
   }
   await followJob(record);
+}
+
+/**
+ * The jobs for one tap of Generate, each { job, label }:
+ *  - normally, the chosen number of images of the chosen model, each with its own seed
+ *    (seed, seed+1, … when one is typed in, so the batch can be repeated);
+ *  - in "Every model" mode, one image with each Modal model, all with the same seed, so the
+ *    models can be compared. Each model brings its own quality tags, negative prompt and CFG.
+ * Anything typed under Advanced (negative prompt, CFG, steps) applies to every image.
+ */
+function planJobs(provider, prompt) {
+  const { width, height } = selectedSize();
+  const seedInput = parseInt(el.seed.value, 10);
+  const randomSeed = () => Math.floor(Math.random() * 2 ** 31);
+  const typedNegative = el.negative.value.trim();
+  const typedGuidance = parseFloat(el.guidance.value);
+  const typedSteps = parseInt(el.steps.value, 10);
+
+  /** One job for the model chosen in `modelSettings`. */
+  function jobFor(modelSettings, seed, modelId) {
+    const options = modelOptions(modelSettings);
+    const addTags = options.isCheckpoint && el.useQualityTags.checked && options.qualityTags;
+    return {
+      // Quality tags go first: that's where tag-trained models weigh them most.
+      prompt: addTags ? `${options.qualityTags}, ${prompt}` : prompt,
+      negativePrompt: typedNegative || options.negative,
+      guidance: Number.isFinite(typedGuidance) ? typedGuidance : options.guidance,
+      width,
+      height,
+      steps: typedSteps || provider.defaultSteps(modelSettings),
+      seed,
+      ...(modelId ? { modelId } : {}),
+    };
+  }
+
+  if (isModalCompareAll(settings)) {
+    const seed = Number.isFinite(seedInput) ? seedInput : randomSeed();
+    return MODAL_MODELS.map(model => ({
+      label: model.label,
+      job: jobFor({ ...settings, modalModel: model.id }, seed, model.id),
+    }));
+  }
+  return Array.from({ length: selectedCount() }, (_, i) => ({
+    label: null,
+    job: jobFor(settings, Number.isFinite(seedInput) ? seedInput + i : randomSeed()),
+  }));
 }
 
 /** Asks the provider to stop every image still on its way (best effort). */
@@ -409,7 +458,8 @@ async function followJob(record, { resumed = false } = {}) {
     while (record.entries.length > 0) {
       const entry = record.entries[0];
       // In a batch, every progress message says which image it is about.
-      const prefix = isBatch ? `Image ${entry.index} of ${record.total}: ` : '';
+      const name = entry.label ? `${entry.label} (${entry.index} of ${record.total})` : `Image ${entry.index} of ${record.total}`;
+      const prefix = isBatch ? `${name}: ` : '';
       const report = (stage, message) => setStage(stage, message && prefix + message);
 
       try {
@@ -427,7 +477,7 @@ async function followJob(record, { resumed = false } = {}) {
         if (err.name === 'AbortError' || err.retryable) throw err;
         // Anything else failed only this image: note it and carry on with the rest.
         const message = errorMessage(err);
-        record.problems.push(isBatch ? `Image ${entry.index}: ${message}`
+        record.problems.push(isBatch ? `${entry.label ?? `Image ${entry.index}`}: ${message}`
           : resumed ? `Couldn't finish your earlier image. ${message}` : message);
       }
 
@@ -809,9 +859,9 @@ async function renderHistory() {
 /* ------------------------------------------------------------------ */
 
 /** What the chosen model supports. Only fal checkpoints have negative prompts, CFG and tags. */
-function modelOptions() {
-  const provider = PROVIDERS[settings.provider];
-  return provider.modelOptions?.(settings) ?? { isCheckpoint: false, guidance: null, negative: '', qualityTags: '' };
+function modelOptions(forSettings = settings) {
+  const provider = PROVIDERS[forSettings.provider];
+  return provider.modelOptions?.(forSettings) ?? { isCheckpoint: false, guidance: null, negative: '', qualityTags: '' };
 }
 
 /** Refreshes the line under Generate and the Advanced fields for the chosen model. */
@@ -825,6 +875,9 @@ const MODEL_CHOICES = {
   fal: { models: () => FAL_MODELS, settingKey: 'falModel' },
 };
 
+/** The switcher's value for "Every model" (Modal only). */
+const EVERY_MODEL = '__every_model__';
+
 /** Fills the switcher for the current provider and selects the saved model. */
 function updateModelSwitcher() {
   const choice = MODEL_CHOICES[settings.provider];
@@ -834,7 +887,10 @@ function updateModelSwitcher() {
   el.modelSelect.replaceChildren(...choice.models().map(model => new Option(
     // The Settings label says "set below"; here the link lives in Settings.
     model.id === 'custom' ? 'Other Civitai model (link in Settings)' : model.label, model.id)));
-  el.modelSelect.value = settings[choice.settingKey];
+  if (settings.provider === 'modal') {
+    el.modelSelect.append(new Option(`Every model (one image each, ${MODAL_MODELS.length} images)`, EVERY_MODEL));
+  }
+  el.modelSelect.value = isModalCompareAll(settings) ? EVERY_MODEL : settings[choice.settingKey];
   if (el.modelSelect.selectedIndex < 0) el.modelSelect.selectedIndex = 0; // saved id no longer listed
 }
 
@@ -842,7 +898,12 @@ function updateModelSwitcher() {
 function switchModel() {
   const choice = MODEL_CHOICES[settings.provider];
   if (!choice) return;
-  settings[choice.settingKey] = el.modelSelect.value;
+  if (el.modelSelect.value === EVERY_MODEL) {
+    settings.modalCompareAll = true; // the single-model choice is kept for when this is turned off
+  } else {
+    settings[choice.settingKey] = el.modelSelect.value;
+    if (settings.provider === 'modal') settings.modalCompareAll = false;
+  }
   saveSettings(settings);
   updateProviderLine();
   // "Other Civitai model" needs a link: open Settings if there isn't one yet.
@@ -851,6 +912,7 @@ function switchModel() {
 
 function updateProviderLine() {
   updateModelSwitcher(); // keeps the main page's switcher in step with Settings
+  showImageCount(settings.imageCount ?? 1); // the Images chips hide in "Every model" mode
   const provider = PROVIDERS[settings.provider];
   const options = modelOptions();
   el.providerLine.textContent = `Using ${provider.describe(settings)}`;
@@ -859,7 +921,14 @@ function updateProviderLine() {
   el.checkpointOnly.forEach(row => { row.hidden = !options.isCheckpoint; });
   el.guidance.placeholder = options.guidance != null ? String(options.guidance) : '';
   el.negative.placeholder = options.negative ? `Default: ${options.negative}` : 'Things to keep out of the image';
-  el.qualityTagsText.textContent = options.qualityTags || 'This model has no quality tags set.';
+  if (isModalCompareAll(settings)) {
+    // Each model uses its own defaults; whatever is typed here applies to all of them.
+    el.negative.placeholder = "Default: each model's own negative prompt";
+    el.guidance.placeholder = "each model's own";
+  }
+  el.qualityTagsText.textContent = isModalCompareAll(settings)
+    ? "Each model's own recommended quality tags."
+    : options.qualityTags || 'This model has no quality tags set.';
   el.useQualityTags.disabled = !options.qualityTags;
 }
 
@@ -909,6 +978,7 @@ function saveSettingsFromDialog(event) {
     modalUrl: el.sModalUrl.value.trim().replace(/\/+$/, ''),
     modalKey: el.sModalKey.value.trim(),
     modalModel: el.sModalModel.value,
+    modalCompareAll: el.sModalModel.value === settings.modalModel ? settings.modalCompareAll : false,
     safetyFilter: el.sSafety.checked,
     runpodKey: el.sRunpodKey.value.trim(),
     runpodEndpoint: el.sRunpodEndpoint.value.trim(),

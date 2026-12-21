@@ -558,11 +558,17 @@ function modalModelFor(settings) {
   return MODAL_MODELS.find(m => m.id === settings.modalModel) ?? MODAL_MODELS[0];
 }
 
+/** True when Generate should make one image with each Modal model ("Every model" in the switcher). */
+function isModalCompareAll(settings) {
+  return settings.provider === 'modal' && settings.modalCompareAll === true;
+}
+
 const ModalProvider = {
   id: 'modal',
   label: 'Modal',
 
   describe(settings) {
+    if (isModalCompareAll(settings)) return `Modal · every model (${MODAL_MODELS.length} images)`;
     return `Modal · ${modalModelFor(settings).label}`;
   },
 
@@ -593,7 +599,8 @@ const ModalProvider = {
 
   async submit(job, settings, signal) {
     const base = this.baseUrl(settings);
-    const model = modalModelFor(settings);
+    // A job can name its own model ("Every model" mode); otherwise the one chosen in Settings.
+    const model = MODAL_MODELS.find(m => m.id === job.modelId) ?? modalModelFor(settings);
     const body = {
       prompt: job.prompt,
       // Same rule as Civitai: the safety filter steers away from mature results.

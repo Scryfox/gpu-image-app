@@ -27,6 +27,11 @@ reopen within that window. Saved jobs older than a day are forgotten.
 and is billed separately. Images appear one at a time as they finish, and a batch survives
 closing the app just like a single image. If one image fails, the others still arrive.
 
+**Comparing models (Modal).** Choose **Every model** in the Model menu to make one image with
+each Modal model from the same prompt and seed. Each model uses its own recommended tags,
+negative prompt and CFG (anything typed under Advanced applies to all). Swipe through the
+results to compare; each is labelled with its model.
+
 **Swiping through images.** Images run oldest to newest, like a camera roll: swipe the big
 image right for older images and left for newer ones, or tap the ‹ › arrows (arrow keys work
 on a computer). The corner shows where you are, counted from the oldest, so the newest image

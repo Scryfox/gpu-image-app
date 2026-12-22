@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       models:
-        description: 'Models to test: "all", "furry", "normal", "video", or model ids, comma-separated'
+        description: 'Models to test: "all", "furry", "3d", "normal" (includes "3d"), "video", or model ids, comma-separated'
         default: normal,video
         required: true
       loras:
@@ -19,6 +19,14 @@ on:
       prompt:
         description: 'Optional test prompt instead of the fixed one. This repository is public: anyone can see what you type here.'
         default: ''
+        required: false
+      negative:
+        description: 'Optional negative prompt, for the furry and 3D checkpoints. Public too.'
+        default: ''
+        required: false
+      guidance:
+        description: 'CFG (prompt strength), for the furry and 3D checkpoints'
+        default: '5.5'
         required: false
       size:
         description: 'Optional image size instead of the usual test size, e.g. 1024x1024'
@@ -54,12 +62,14 @@ jobs:
           MODELS: ${{ inputs.models }}
           LORAS: ${{ inputs.loras }}
           PROMPT: ${{ inputs.prompt }}
+          NEGATIVE: ${{ inputs.negative }}
+          GUIDANCE: ${{ inputs.guidance }}
           SIZE: ${{ inputs.size }}
           THUMBNAILS: ${{ inputs.thumbnails }}
         run: |
           thumbnails=$([ "$THUMBNAILS" = "true" ] && echo --thumbnails || echo --no-thumbnails)
           modal run modal_service/app.py::smoke_test --models "$MODELS" --loras "$LORAS" \
-            --prompt "$PROMPT" --size "$SIZE" $thumbnails --out-dir smoke-test 2>&1 | tee test.log
+            --prompt "$PROMPT" --negative "$NEGATIVE" --guidance "$GUIDANCE" --size "$SIZE" $thumbnails --out-dir smoke-test 2>&1 | tee test.log
           status=${PIPESTATUS[0]}
           {
             echo "## Results (time includes starting the GPU and loading the model)"

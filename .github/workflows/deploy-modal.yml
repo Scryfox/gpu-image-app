@@ -2,16 +2,16 @@
 # Run it from GitHub: Actions tab -> "Deploy GPU service to Modal" -> Run workflow.
 # It needs four repository secrets (Settings -> Secrets and variables -> Actions):
 #   MODAL_TOKEN_ID, MODAL_TOKEN_SECRET  from modal.com -> Settings -> API Tokens
-#   CIVITAI_TOKEN                       your Civitai API key, to download the furry models
+#   CIVITAI_TOKEN                       your Civitai API key, to download the furry and 3D checkpoints
 #   APP_KEY                             the key the phone app uses (Settings -> Modal -> Generate)
-# The Normal and Video models come from Hugging Face and need no key.
+# The other models come from Hugging Face and need no key.
 name: Deploy GPU service to Modal
 
 on:
   workflow_dispatch:
     inputs:
       models:
-        description: 'Models to download: "all", "furry", "normal", "video", or model ids, comma-separated'
+        description: 'Models to download: "all", "furry", "3d", "normal" (includes "3d"), "video", or model ids, comma-separated'
         default: all
         required: true
 

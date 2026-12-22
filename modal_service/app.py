@@ -2,12 +2,14 @@
 GPU Image: Modal service that makes images and short videos on GPUs that start when one is
 requested and shut down shortly after.
 
-The app has three modes, and each runs on its own kind of GPU worker:
-  Furry    Generator        Stable Diffusion XL checkpoints from Civitai,  L4 / A10G / L40S
-                            plus optional LoRAs from Civitai (also for two Normal models)
-  Normal   ImageGenerator   general-purpose image models from Hugging Face  L40S / A100 / H100
-           LargeImageGenerator  the same, for models that need 80 GB (Qwen)  A100 / H100 / H200
-  Video    VideoGenerator   video-with-sound models from Hugging Face       H200 / B200
+Each kind of model runs on its own GPU worker:
+  Generator            Stable Diffusion XL checkpoints from Civitai: the    L4 / A10G / L40S
+                       furry models, and Normal mode's 3D animation models
+  ImageGenerator       general-purpose image models from Hugging Face       L40S / A100 / H100
+                       (Normal mode)
+  LargeImageGenerator  the same, for models that need 80 GB (Qwen)          A100 / H100 / H200
+  VideoGenerator       video-with-sound models from Hugging Face            H200 / B200
+The checkpoints and two of the general-purpose models also take LoRAs from Civitai.
 
 Other pieces:
   download_models  copies model files into a Modal Volume (run by the deploy workflow)
@@ -52,9 +54,9 @@ import modal
 
 APP_NAME = "gpu-image"
 
-# Furry models: Stable Diffusion XL checkpoints, by the ids the phone app uses.
-# Values are Civitai model *version* ids.
-CHECKPOINTS = {
+# Stable Diffusion XL checkpoints from Civitai, by the ids the phone app uses. Values are
+# Civitai model *version* ids.
+FURRY_CHECKPOINTS = {
     "lox-furry-land-v5": 2820070,    # https://civitai.com/models/1977081 by DrLox
     "nova-furry-xl-v18": 2943166,    # https://civitai.com/models/503815 by Crody
     "indigo-furry-mix-xl": 2766259,  # https://civitai.com/models/579632 by indigowing
@@ -62,6 +64,14 @@ CHECKPOINTS = {
     "nova-animal-xl-v12": 2814977,   # https://civitai.com/models/784543 by Crody
     "furrytoonmix-xl-v3b": 3209518,  # https://civitai.com/models/97479 by Epitaph
 }
+# 3D-animation-style characters (in the app's Normal mode).
+ANIMATION_CHECKPOINTS = {
+    "nova-3dcg-xl-v9": 2744564,         # https://civitai.com/models/715287 by Crody
+    "dynavision-xl-v061": 297740,       # https://civitai.com/models/122606 by socalguitarist
+    "samaritan-3d-cartoon-v4": 144566,  # https://civitai.com/models/81270 by PromptSharingSamaritan
+    "tunix-3d-pony-v1": 621563,         # https://civitai.com/models/558362 by ZyloO
+}
+CHECKPOINTS = {**FURRY_CHECKPOINTS, **ANIMATION_CHECKPOINTS}
 DEFAULT_MODEL = "lox-furry-land-v5"
 
 
@@ -146,10 +156,11 @@ HUB_MODELS = {
     ),
 }
 
-# Model groups the deploy workflow accepts in its "models" box, besides single ids.
+# Model groups the workflows accept in their "models" box, besides single ids.
 MODEL_GROUPS = {
-    "furry": list(CHECKPOINTS),
-    "normal": [m for m, spec in HUB_MODELS.items() if spec.kind == "image"],
+    "furry": list(FURRY_CHECKPOINTS),
+    "3d": list(ANIMATION_CHECKPOINTS),
+    "normal": [m for m, spec in HUB_MODELS.items() if spec.kind == "image"] + list(ANIMATION_CHECKPOINTS),
     "video": [m for m, spec in HUB_MODELS.items() if spec.kind == "video"],
 }
 MODEL_GROUPS["all"] = MODEL_GROUPS["furry"] + MODEL_GROUPS["normal"] + MODEL_GROUPS["video"]
@@ -160,7 +171,7 @@ VIDEO_FRAMES = 5 * VIDEO_FPS + 1  # these models need a multiple of 8, plus 1
 
 # GPU choice, in order of preference. Modal uses the first type with a free machine, so a busy
 # GPU type doesn't leave jobs stuck in a queue.
-#   Furry (SDXL, 7 GB):     L4 is cheapest per second; a 1024x1024 28-step image takes ~10-15 s.
+#   Checkpoints (7 GB):     L4 is cheapest per second; a 1024x1024 28-step image takes ~10-15 s.
 #   Normal (16-33 GB):      L40S has 48 GB; A100 80 GB and H100 are fallbacks.
 #   Video (27-80 GB):       H200 has 141 GB, enough to keep a whole video model on the GPU.
 GPU = ["L4", "A10G", "L40S"]
@@ -189,7 +200,7 @@ app = modal.App(APP_NAME)
 # Container images
 # --------------------------------------------------------------------------------------------
 
-# Furry worker. peft lets diffusers load LoRAs.
+# Checkpoint worker. peft lets diffusers load LoRAs.
 gpu_image = (
     modal.Image.debian_slim(python_version="3.12")
     .pip_install(
@@ -273,7 +284,7 @@ def quiet_libraries():
     transformers_logging.set_verbosity_error()
 
 
-# A1111-style syntax the furry models understand but the others would read as literal text.
+# A1111-style syntax the SDXL checkpoints understand but the others would read as literal text.
 _WEIGHTED = re.compile(r"\(([^()]*?):\s*[0-9.]+\)")  # (word:1.2) -> word
 _BREAK = re.compile(r"[\s,]*\bBREAK\b[\s,]*")  # with any commas around it
 
@@ -341,7 +352,7 @@ def download_model(model_id: str) -> str:
 
 
 def download_checkpoint(model_id: str):
-    """A furry checkpoint: one .safetensors file from Civitai."""
+    """A Stable Diffusion XL checkpoint: one .safetensors file from Civitai."""
     token = os.environ["CIVITAI_TOKEN"]
     target = MODELS_DIR / f"{model_id}.safetensors"
     url = f"https://civitai.com/api/download/models/{CHECKPOINTS[model_id]}?token={token}"
@@ -374,7 +385,7 @@ def download_from_hub(model_id: str):
 def download_models(models: str = "all"):
     """
     Downloads models in parallel, one container each. `models` is comma-separated ids or groups:
-    "all", "furry", "normal" or "video". Models already in the volume are skipped.
+    "all", "furry", "3d", "normal" (includes "3d") or "video". Models already in the volume are skipped.
     """
     wanted = resolve_models(models)
     print(f"Checking {len(wanted)} models: {', '.join(wanted)}")
@@ -391,7 +402,7 @@ def download_models(models: str = "all"):
 
 # --------------------------------------------------------------------------------------------
 # LoRAs: small add-on files from Civitai that teach a model a character, style or concept.
-# The furry checkpoints and two Normal models take them. Each is downloaded the first time
+# The SDXL checkpoints and two general-purpose models take them. Each is downloaded the first time
 # it's used and kept in the volume, so later images don't wait for it.
 # --------------------------------------------------------------------------------------------
 
@@ -400,7 +411,7 @@ MAX_LORAS = 5                 # per image
 
 # Which Civitai LoRAs fit which models. A LoRA's AIR id names its ecosystem
 # ("urn:air:<ecosystem>:lora:..."); where one ecosystem covers models of different sizes, its
-# base model must match too. The furry checkpoints take the "sdxl" family; Normal models name
+# base model must match too. The checkpoints take the "sdxl" family; the other models name
 # theirs in HubModel.lora_family.
 LORA_FAMILIES = {
     "sdxl": ("sdxl", None),                                  # SDXL, Pony, Illustrious, NoobAI...
@@ -563,7 +574,7 @@ def apply_loras(pipe, loaded: list[str], loras: list[dict], family: str):
 
 
 # --------------------------------------------------------------------------------------------
-# Furry worker: Stable Diffusion XL checkpoints
+# Checkpoint worker: Stable Diffusion XL checkpoints (furry and 3D animation)
 # --------------------------------------------------------------------------------------------
 
 @app.cls(
@@ -657,7 +668,7 @@ IMAGE_WORKER_OPTIONS = dict(
     volumes={MODELS_DIR: models_volume},
     scaledown_window=IDLE_SECONDS,
     timeout=10 * 60,
-    max_containers=1,  # one GPU per model, as for the furry worker
+    max_containers=1,  # one GPU per model, as for the checkpoint worker
     # The snapshot holds the model in CPU memory (up to ~33 GB), so reserve room for it.
     memory=48 * 1024,
     enable_memory_snapshot=True,
@@ -822,20 +833,21 @@ class VideoGenerator:
 
 # Size limits per worker: (largest side, pixels in total, side must be a multiple of).
 SIZE_LIMITS = {
-    "furry": (1536, 1536 * 1536, 8),
+    "checkpoint": (1536, 1536 * 1536, 8),
     "image": (2752, 2752 * 1536, 32),  # Qwen-Image 2.1's largest preset is 2752x1536
     "video": (1280, 1280 * 720, 32),
 }
 
 
 def worker_kind(model_id: str) -> str:
-    return "furry" if model_id in CHECKPOINTS else HUB_MODELS[model_id].kind
+    """"checkpoint", "image" or "video": which worker, and which settings, a model uses."""
+    return "checkpoint" if model_id in CHECKPOINTS else HUB_MODELS[model_id].kind
 
 
 def worker_name(model_id: str) -> str:
     """The name of the worker class that runs a model."""
     kind = worker_kind(model_id)
-    if kind == "furry":
+    if kind == "checkpoint":
         return "Generator"
     if kind == "video":
         return "VideoGenerator"
@@ -873,12 +885,12 @@ def api():
 
     class GenerateRequest(BaseModel):
         prompt: str = Field(min_length=1, max_length=4000)
-        negative_prompt: str = Field(default="", max_length=4000)  # furry models only
+        negative_prompt: str = Field(default="", max_length=4000)  # checkpoints only
         model: str = DEFAULT_MODEL
         width: int = Field(default=1024, ge=256, le=2752)
         height: int = Field(default=1024, ge=256, le=2752)
         steps: int = Field(default=28, ge=1, le=60)
-        guidance: float = Field(default=5.5, ge=0, le=20)  # furry models only
+        guidance: float = Field(default=5.5, ge=0, le=20)  # checkpoints only
         seed: int = Field(default=0, ge=0, le=2**32 - 1)
         loras: list[LoraChoice] = Field(default_factory=list, max_length=MAX_LORAS)  # models that take LoRAs
 
@@ -924,7 +936,7 @@ def api():
         loras = list({lora.version_id: lora.model_dump() for lora in reversed(request.loras)}.values())[::-1]
 
         common = {"prompt": request.prompt, "width": request.width, "height": request.height, "seed": request.seed}
-        if kind == "furry":
+        if kind == "checkpoint":
             call = Generator(model_id=model_id).generate.spawn(
                 negative_prompt=request.negative_prompt, steps=request.steps, guidance=request.guidance,
                 loras=loras, **common)
@@ -977,19 +989,20 @@ def thumbnail_base64(image_base64: str, longest_side: int = 384) -> str:
 
 
 SMOKE_PROMPT = "A red fox sitting in a snowy forest at sunrise, soft golden light, highly detailed"
-SMOKE_SIZES = {"furry": (1024, 1024), "image": (2048, 2048), "video": (960, 544)}
+SMOKE_SIZES = {"checkpoint": (1024, 1024), "image": (2048, 2048), "video": (960, 544)}
 
 
 @app.local_entrypoint()
 def smoke_test(models: str = "normal,video", out_dir: str = "smoke-test", loras: str = "",
-               prompt: str = "", size: str = "", thumbnails: bool = False):
+               prompt: str = "", negative: str = "", guidance: float = 5.5, size: str = "",
+               thumbnails: bool = False):
     """
     Makes one test output per model on the deployed service and saves it to `out_dir`, printing
     how long each took (the first call after a deploy includes loading the model).
     `loras` adds LoRAs: Civitai version ids with optional strengths, e.g. "123456:0.8,789012".
     Each model gets the ones made for its family (see LORA_FAMILIES), looked up on Civitai.
     `prompt` replaces the fixed test prompt, and `size` ("1024x1024") the usual test size of
-    images. `thumbnails` prints a small JPEG of each image to the log (as "THUMB <model> <base64>"),
+    images. `negative` and `guidance` are for the SDXL checkpoints, the only models with those. `thumbnails` prints a small JPEG of each image to the log (as "THUMB <model> <base64>"),
     for checking results where the attached files can't be opened; it needs Pillow.
     """
     loras_by_family: dict[str, list[dict]] = {}
@@ -1012,8 +1025,9 @@ def smoke_test(models: str = "normal,video", out_dir: str = "smoke-test", loras:
         started = time.monotonic()
         try:
             model_loras = loras_by_family.get(lora_family_for(model_id), []) if kind != "video" else []
-            if kind == "furry":
-                output = worker.generate.remote(negative_prompt="", steps=28, guidance=5.5, loras=model_loras, **args)
+            if kind == "checkpoint":
+                output = worker.generate.remote(
+                    negative_prompt=negative, steps=28, guidance=guidance, loras=model_loras, **args)
             elif kind == "image":
                 output = worker.generate.remote(steps=40, loras=model_loras, **args)
             else:

@@ -21,6 +21,7 @@ const DEFAULT_SETTINGS = {
   modalModel: 'lox-furry-land-v5',
   falKey: '',
   falModel: 'fal-ai/flux/schnell',
+  gptQuality: 'high',     // detail (and price) of ChatGPT's image models on fal (GPT_QUALITIES)
   safetyFilter: true,     // ask the provider to block explicit images
   runpodKey: '',
   runpodEndpoint: RUNPOD_DEFAULT_ENDPOINT,
@@ -151,7 +152,9 @@ const el = {
   countChips: $('countChips'),
   countLegend: $('countLegend'),
   sizeHint: $('sizeHint'),
+  advanced: $('advanced'),
   stepsField: $('stepsField'),
+  seedField: $('seedField'),
   steps: $('steps'),
   seed: $('seed'),
   seedLock: $('seedLock'),
@@ -198,6 +201,7 @@ const el = {
   sProvider: $('sProvider'),
   sFalKey: $('sFalKey'),
   sFalModel: $('sFalModel'),
+  sGptQuality: $('sGptQuality'),
   sCivitaiKey: $('sCivitaiKey'),
   sCivitaiModel: $('sCivitaiModel'),
   sCivitaiCustom: $('sCivitaiCustom'),
@@ -245,10 +249,13 @@ function setStage(stage, message) {
   if (message) el.progressMessage.textContent = message;
 }
 
-/** Shows "Seed fixed at N" above Generate whenever the Seed box (inside Advanced) has a value. */
+/**
+ * Shows "Seed fixed at N" above Generate whenever the Seed box (inside Advanced) has a value,
+ * unless the chosen model has no seeds.
+ */
 function updateSeedLock() {
   const seed = parseInt(el.seed.value, 10);
-  el.seedLock.hidden = !Number.isFinite(seed);
+  el.seedLock.hidden = !Number.isFinite(seed) || !modelOptions().hasSeed;
   if (Number.isFinite(seed)) el.seedLockValue.textContent = String(seed);
 }
 
@@ -270,7 +277,8 @@ function showImageCount(count) {
   el.countHint.hidden = !everyModel && count <= 1;
   el.countHint.textContent = everyModel
     ? `One ${noun} with each of the ${modalCompareModels(settings).length} models, all with the same seed. Each is billed separately.`
-    : `Each ${noun} gets its own seed and is billed separately. They appear one at a time as they finish.`;
+    : `Each ${noun} ${modelOptions().hasSeed ? 'gets its own seed' : 'is different'} and is billed separately. `
+      + 'They appear one at a time as they finish.';
 }
 
 /** The Shape chip that is checked: 'square', 'portrait' or 'landscape'. */
@@ -282,13 +290,6 @@ function selectedShape() {
 function selectShape(shape) {
   const input = document.querySelector(`input[name="size"][value="${shape}"]`);
   if (input) input.checked = true;
-}
-
-/** The shape closest to a width and height (for saved prompts and Reuse, which keep pixel sizes). */
-function shapeOf(width, height) {
-  if (width > height * 1.1) return 'landscape';
-  if (height > width * 1.1) return 'portrait';
-  return 'square';
 }
 
 /** Width and height for the chosen shape with the chosen model (each model has its own sizes). */
@@ -386,6 +387,7 @@ async function startGeneration() {
   const style = selectedStyle();
   const plans = planJobs(provider, prompt, style);
   const count = plans.length;
+  const usesCheckpoint = optionsInUse().some(model => model.isCheckpoint); // so negative prompt and CFG apply
 
   // Everything needed to finish these images later, even after the app is closed.
   const record = {
@@ -398,8 +400,8 @@ async function startGeneration() {
     display: {
       prompt,
       mode: options.mode, // 'furry', 'normal' or 'video'
-      negativePrompt: options.isCheckpoint ? el.negative.value.trim() : '',
-      guidance: options.isCheckpoint && el.guidance.value ? plans[0].job.guidance : null,
+      negativePrompt: usesCheckpoint ? el.negative.value.trim() : '',
+      guidance: usesCheckpoint && el.guidance.value ? parseFloat(el.guidance.value) : null,
       style: style ? { id: style.id, name: style.name, text: style.text } : null,
     },
   };
@@ -478,7 +480,7 @@ function planJobs(provider, prompt, style = null) {
     const { width, height } = selectedSize(modelSettings);
     const defaultSteps = provider.defaultSteps(modelSettings);
     return {
-      // Quality tags (furry checkpoints) or the furry lead-in (general models in Furry mode)
+      // Quality tags (SDXL checkpoints) or the furry lead-in (general models in Furry mode)
       // go first: that's where models weigh them most. The chosen style's text goes at the
       // end, after the user's own description.
       prompt: [addTags ? options.qualityTags : '', options.promptLeadIn, prompt, style?.text ?? '']
@@ -622,7 +624,7 @@ async function makeHistoryItem(provider, record, entry, report, signal, { timedF
     guidance: display.guidance,
     style: display.style ?? null,    // { id, name, text } of the Style used, if any
     loras: job.loras ?? [],          // the LoRAs used (see loras.js); items from before LoRAs: none
-    seed: result.seed ?? job.seed,
+    seed: result.noSeed ? null : result.seed ?? job.seed, // null: the model has no seeds
     seconds: timedFrom == null ? null : Math.round((Date.now() - timedFrom) / 1000),
     blob: downloaded.blob,           // the image or MP4 video; null if only a link could be kept
     posterBlob: downloaded.posterBlob ?? null, // videos: a still frame for thumbnails
@@ -765,7 +767,7 @@ function showItem(item) {
     item.style ? `${item.style.name} style` : null,
     item.loras?.length ? `LoRAs: ${describeLoras(item.loras)}` : null,
     `${item.width}×${item.height}`,
-    `seed ${item.seed}`,
+    item.seed != null ? `seed ${item.seed}` : null,
     item.seconds != null ? `${item.seconds}s` : null,
   ].filter(Boolean).join(' · ');
   if (!item.blob) el.note.textContent += ' · stored as a link only (it may expire)';
@@ -911,7 +913,7 @@ async function saveCurrent() {
   const fallbackType = item.kind === 'video' ? 'video/mp4' : 'image/png';
   const type = item.blob.type || fallbackType;
   const extension = (type.split('/')[1] || 'png').replace('jpeg', 'jpg');
-  const name = `${item.prompt.slice(0, 40).replace(/[^\w]+/g, '-').replace(/^-|-$/g, '') || item.kind || 'image'}-${item.seed}.${extension}`;
+  const name = `${item.prompt.slice(0, 40).replace(/[^\w]+/g, '-').replace(/^-|-$/g, '') || item.kind || 'image'}-${item.seed ?? item.createdAt}.${extension}`;
   const file = new File([item.blob], name, { type });
 
   if (navigator.canShare?.({ files: [file] })) {
@@ -1119,10 +1121,11 @@ async function renderHistory() {
 
 /**
  * What the chosen model supports and makes:
- *   isCheckpoint, guidance, negative, qualityTags: only the furry SDXL models have negative
- *     prompts, CFG and quality tags;
+ *   isCheckpoint, guidance, negative, qualityTags: only the SDXL checkpoints (the furry and
+ *     3D animation models) have negative prompts, CFG and quality tags;
  *   mode: 'furry', 'normal' or 'video'; sizes: { square, portrait, landscape } as [w, h];
  *   fixedSteps: true for models whose number of steps can't be changed;
+ *   hasSeed: false for models that take no seed (ChatGPT's image models, for one);
  *   loraFamily: which LoRAs it takes (see loras.js), or null for none;
  *   promptLeadIn: text put before the prompt (general models in Furry mode), or ''.
  */
@@ -1133,10 +1136,17 @@ function modelOptions(forSettings = settings) {
     mode: provider.id === 'demo' ? forSettings.demoMode : provider.modes[0],
     sizes: DEFAULT_SIZES,
     fixedSteps: false,
+    hasSeed: true,
     loraFamily: null,
     promptLeadIn: '',
     ...provider.modelOptions?.(forSettings),
   };
+}
+
+/** modelOptions() of every model Generate will use: one, or in "Every model" mode all of the mode's. */
+function optionsInUse() {
+  if (!isModalCompareAll(settings)) return [modelOptions()];
+  return modalCompareModels(settings).map(model => modelOptions({ ...settings, modalModel: model.id }));
 }
 
 /** The mode of the chosen model: what Generate will make now. */
@@ -1227,6 +1237,19 @@ const MODEL_CHOICES = {
 /** The switcher's value for "Every model" (Modal only). */
 const EVERY_MODEL = '__every_model__';
 
+/**
+ * Providers whose models share one menu in a mode, so picking a model also picks its provider:
+ * in Normal mode, Modal and fal.ai run different models, and either may be wanted next. (In
+ * Furry mode, Modal and Civitai run the same models, so only the provider in use is listed.)
+ */
+const SHARED_MENU_PROVIDERS = { normal: ['modal', 'fal'] };
+
+/** The providers to list after the current one in the switcher. */
+function otherMenuProviders() {
+  const shared = SHARED_MENU_PROVIDERS[currentMode()] ?? [];
+  return shared.includes(settings.provider) ? shared.filter(id => id !== settings.provider) : [];
+}
+
 /** Fills the switcher for the current provider and selects the saved model. */
 function updateModelSwitcher() {
   const choice = MODEL_CHOICES[settings.provider];
@@ -1235,11 +1258,20 @@ function updateModelSwitcher() {
   el.modelLabel.textContent = `Model (${PROVIDERS[settings.provider].label})`;
   el.modelSelect.replaceChildren(...groupedOptions(choice.models(), model =>
     // The Settings label says "set below"; here the link lives in Settings.
-    model.id === 'custom' ? 'Other Civitai model (link in Settings)' : model.label));
+    new Option(model.id === 'custom' ? 'Other Civitai model (link in Settings)' : model.label, model.id)));
   if (settings.provider === 'modal') {
     const { noun, nouns } = MODES[currentMode()];
     const count = modalCompareModels(settings).length;
     el.modelSelect.append(new Option(`Every model (one ${noun} each, ${count} ${nouns})`, EVERY_MODEL));
+  }
+  for (const providerId of otherMenuProviders()) {
+    const { label } = PROVIDERS[providerId];
+    el.modelSelect.append(...groupedOptions(MODEL_CHOICES[providerId].models(), model => {
+      const option = new Option(model.label, `${providerId}:${model.id}`);
+      option.dataset.provider = providerId; // read by switchModel()
+      option.dataset.model = model.id;
+      return option;
+    }, name => `On ${label}: ${name}`));
   }
   el.modelSelect.value = isModalCompareAll(settings) ? EVERY_MODEL : settings[choice.settingKey];
   if (el.modelSelect.selectedIndex < 0) el.modelSelect.selectedIndex = 0; // saved id no longer listed
@@ -1248,18 +1280,19 @@ function updateModelSwitcher() {
 /**
  * Menu entries for a list of models: plain options, or one <optgroup> per `group` when the
  * list mixes groups (Furry mode on Modal: furry models, then general models made furry).
+ * `optionFor` makes a model's <option>; `titleFor` turns a group's name into its title.
  */
-function groupedOptions(models, labelOf) {
+function groupedOptions(models, optionFor, titleFor = name => name) {
   const groups = new Map(); // group name -> its options, in list order
   for (const model of models) {
     const name = model.group ?? '';
     if (!groups.has(name)) groups.set(name, []);
-    groups.get(name).push(new Option(labelOf(model), model.id));
+    groups.get(name).push(optionFor(model));
   }
   if (groups.size <= 1) return [...groups.values()].flat();
   return [...groups].map(([name, options]) => {
     const group = document.createElement('optgroup');
-    group.label = name;
+    group.label = titleFor(name);
     group.append(...options);
     return group;
   });
@@ -1267,18 +1300,19 @@ function groupedOptions(models, labelOf) {
 
 /** Saves the model picked on the main page. */
 function switchModel() {
-  const choice = MODEL_CHOICES[settings.provider];
-  if (!choice) return;
-  if (el.modelSelect.value === EVERY_MODEL) {
+  if (!MODEL_CHOICES[settings.provider]) return;
+  const picked = el.modelSelect.selectedOptions[0];
+  if (picked.dataset.provider) settings.provider = picked.dataset.provider; // a model of another provider
+  if (picked.value === EVERY_MODEL) {
     settings.modalCompareAll = true; // the single-model choice is kept for when this is turned off
   } else {
-    settings[choice.settingKey] = el.modelSelect.value;
+    settings[MODEL_CHOICES[settings.provider].settingKey] = picked.dataset.model ?? picked.value;
     if (settings.provider === 'modal') settings.modalCompareAll = false;
   }
   rememberChoices();
   updateProviderLine();
   // "Other Civitai model" needs a link: open Settings if there isn't one yet.
-  if (el.modelSelect.value === 'custom' && !settings.civitaiCustomModel) openSettings();
+  if (picked.value === 'custom' && !settings.civitaiCustomModel) openSettings();
 }
 
 /** Refreshes everything on the main page that depends on the provider, mode and model. */
@@ -1301,13 +1335,17 @@ function updateProviderLine() {
   showImageCount(settings.imageCount ?? 1); // the count chips hide in "Every model" mode
   showSizeHint();
   el.providerLine.textContent = `Using ${provider.describe(settings)}`;
-  el.steps.placeholder = String(provider.defaultSteps(settings));
-  // Steps only show when at least one model in use lets them be changed.
-  const modelsInUse = isModalCompareAll(settings) ? modalCompareModels(settings) : [null];
-  el.stepsField.hidden = modelsInUse.every(model =>
-    modelOptions(model ? { ...settings, modalModel: model.id } : settings).fixedSteps);
+  el.steps.placeholder = String(provider.defaultSteps(settings) ?? '');
+  // Each Advanced field shows when at least one model in use has it.
+  const inUse = optionsInUse();
+  const usesCheckpoint = inUse.some(model => model.isCheckpoint);
+  el.stepsField.hidden = inUse.every(model => model.fixedSteps);
+  el.seedField.hidden = !options.hasSeed;
+  updateSeedLock();
+  el.checkpointOnly.forEach(row => { row.hidden = !usesCheckpoint; });
+  // ChatGPT's image models have none of them.
+  el.advanced.hidden = el.stepsField.hidden && el.seedField.hidden && !usesCheckpoint;
 
-  el.checkpointOnly.forEach(row => { row.hidden = !options.isCheckpoint; });
   el.guidance.placeholder = options.guidance != null ? String(options.guidance) : '';
   el.negative.placeholder = options.negative ? `Default: ${options.negative}` : 'Things to keep out of the image';
   if (isModalCompareAll(settings)) {
@@ -1319,16 +1357,13 @@ function updateProviderLine() {
   el.qualityTagsText.textContent = isModalCompareAll(settings)
     ? "Each model's own recommended quality tags."
     : options.qualityTags || 'This model has no quality tags set.';
-  el.useQualityTags.disabled = !options.qualityTags;
+  el.useQualityTags.disabled = !inUse.some(model => model.qualityTags);
   refreshLoras(); // the LoRAs box shows only for models that take LoRAs
 }
 
 /** Says what a general model in Furry mode adds to the prompt, so the result isn't a mystery. */
 function showLeadInHint() {
-  const models = isModalCompareAll(settings) ? modalCompareModels(settings) : [null];
-  const leadIns = models.map(model =>
-    modelOptions(model ? { ...settings, modalModel: model.id } : settings).promptLeadIn);
-  const leadIn = leadIns.find(Boolean);
+  const leadIn = optionsInUse().map(model => model.promptLeadIn).find(Boolean);
   el.leadInHint.hidden = !leadIn;
   if (!leadIn) return;
   // Kept short, above the prompt: the first words of the lead-in, the rest in the README.
@@ -1344,10 +1379,7 @@ function showLeadInHint() {
  * those of each Modal model of the mode. Empty when none takes LoRAs (the box then hides).
  */
 function loraFamiliesInUse() {
-  const models = isModalCompareAll(settings) ? modalCompareModels(settings) : [null];
-  const families = models.map(model =>
-    modelOptions(model ? { ...settings, modalModel: model.id } : settings).loraFamily);
-  return [...new Set(families.filter(Boolean))];
+  return [...new Set(optionsInUse().map(model => model.loraFamily).filter(Boolean))];
 }
 
 /** A LoRA's trigger word, tapped: added to the end of the prompt unless it's already in it. */
@@ -1372,6 +1404,7 @@ function openSettings() {
   el.sProvider.value = settings.provider;
   el.sFalKey.value = settings.falKey;
   el.sFalModel.value = falModelFor(settings).id;
+  el.sGptQuality.value = gptQualityFor(settings).id;
   el.sCivitaiKey.value = settings.civitaiKey;
   el.sCivitaiModel.value = civitaiModelFor(settings).id;
   el.sCivitaiCustom.value = settings.civitaiCustomModel;
@@ -1402,6 +1435,7 @@ function saveSettingsFromDialog(event) {
     provider: el.sProvider.value,
     falKey: el.sFalKey.value.trim(),
     falModel: el.sFalModel.value,
+    gptQuality: el.sGptQuality.value,
     civitaiKey: el.sCivitaiKey.value.trim(),
     civitaiModel: el.sCivitaiModel.value,
     civitaiCustomModel: el.sCivitaiCustom.value.trim(),
@@ -1451,7 +1485,8 @@ function showCustomModelField() {
 
 /** Fills the model lists from providers.js so there is one source of truth. */
 function populateModelList() {
-  el.sFalModel.replaceChildren(...FAL_MODELS.map(model => new Option(model.label, model.id)));
+  el.sFalModel.replaceChildren(...groupedOptions(FAL_MODELS, model => new Option(model.label, model.id)));
+  el.sGptQuality.replaceChildren(...GPT_QUALITIES.map(quality => new Option(quality.label, quality.id)));
   el.sCivitaiModel.replaceChildren(...CIVITAI_MODELS.map(model => new Option(model.label, model.id)));
   // Modal's models, grouped by mode.
   el.sModalModel.replaceChildren(...Object.entries(MODES).map(([mode, { label }]) => {

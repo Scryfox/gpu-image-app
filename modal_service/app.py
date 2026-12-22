@@ -66,7 +66,6 @@ FURRY_CHECKPOINTS = {
 }
 # 3D-animation-style characters (in the app's Normal mode).
 ANIMATION_CHECKPOINTS = {
-    "nova-3dcg-xl-v9": 2744564,         # https://civitai.com/models/715287 by Crody
     "dynavision-xl-v061": 297740,       # https://civitai.com/models/122606 by socalguitarist
     "samaritan-3d-cartoon-v4": 144566,  # https://civitai.com/models/81270 by PromptSharingSamaritan
     "tunix-3d-pony-v1": 621563,         # https://civitai.com/models/558362 by ZyloO

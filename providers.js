@@ -8,7 +8,8 @@
  *     describe(settings)      -> short text shown under the Generate button
  *     defaultSteps(settings)  -> steps used when the Steps box is blank
  *     submit(job, settings, signal)            -> Promise<ticket>
- *     wait(ticket, settings, onStatus, signal) -> Promise<{ imageUrl?, imageBlob?, seed?, model }>
+ *     wait(ticket, settings, onStatus, signal) -> Promise<{ imageUrl?, imageBlob?, seed?, noSeed?, model }>
+ *                                                 (noSeed: the model has no seeds, so there is none to show)
  *     cancel(ticket, settings)                 -> asks the provider to stop the job (best effort)
  *   }
  *
@@ -76,13 +77,17 @@ async function requestJson(url, options, label) {
   try { body = text ? JSON.parse(text) : null; } catch { /* not JSON; keep the raw text */ }
 
   if (!response.ok) {
+    // fal.ai answers 403, not 402, when an account runs out ("Reason: Exhausted balance").
+    if (response.status === 403 && /balance/i.test(text)) {
+      throw new ProviderError(`${label} says your account is out of credit (HTTP 403). Add funds on their website.`);
+    }
     if (response.status === 401 || response.status === 403) {
       throw new ProviderError(`${label} rejected your API key (HTTP ${response.status}). Check it in Settings.`);
     }
     if (response.status === 402) {
       throw new ProviderError(`${label} says your account is out of credit (HTTP 402). Add funds on their website.`);
     }
-    const detail = body?.detail ?? body?.error ?? body?.message
+    const detail = validationMessages(body?.detail) ?? body?.detail ?? body?.error ?? body?.message
       ?? (body?.errors ? JSON.stringify(body.errors) : null) ?? body?.title ?? text.slice(0, 300);
     const detailText = typeof detail === 'string' ? detail : JSON.stringify(detail);
     // Rate limits and server errors are usually temporary.
@@ -90,6 +95,13 @@ async function requestJson(url, options, label) {
     throw new ProviderError(`${label} error (HTTP ${response.status}): ${detailText || 'no details given'}`, { retryable });
   }
   return body;
+}
+
+/** The messages of a [{ loc, msg, type }] error list, as fal.ai and Modal send them; null for anything else. */
+function validationMessages(detail) {
+  if (!Array.isArray(detail)) return null;
+  const messages = detail.map(problem => problem?.msg).filter(Boolean);
+  return messages.length ? messages.join(' ') : null;
 }
 
 /**
@@ -237,19 +249,118 @@ const MODES = {
  */
 const DEFAULT_SIZES = { square: [1024, 1024], portrait: [768, 1344], landscape: [1344, 768] };
 const QWEN_SIZES = { square: [2048, 2048], portrait: [1536, 2752], landscape: [2752, 1536] };
+const GPT_IMAGE_SIZES = { square: [1024, 1024], portrait: [1024, 1536], landscape: [1536, 1024] };
+const NANO_BANANA_SIZES = { square: [1024, 1024], portrait: [756, 1344], landscape: [1344, 756] };
+const SEEDREAM_SIZES = { square: [1536, 1536], portrait: [1216, 2128], landscape: [2128, 1216] };
 const LTX_SIZES = { square: [704, 704], portrait: [544, 960], landscape: [960, 544] };
 const KANDINSKY_SIZES = { square: [640, 640], portrait: [480, 864], landscape: [864, 480] };
 
+/** The Shape chip closest to a width and height. */
+function shapeOf(width, height) {
+  if (width > height * 1.1) return 'landscape';
+  if (height > width * 1.1) return 'portrait';
+  return 'square';
+}
+
 /* ------------------------------------------------------------------ */
-/* fal.ai — serverless GPUs, pay per image. Docs: https://docs.fal.ai  */
-/* General-purpose FLUX models. (fal retired its endpoint for custom  */
-/* checkpoints in late 2026, so furry models run on Civitai instead.) */
+/* fal.ai — hosted models, pay per image. Docs: https://docs.fal.ai    */
+/* ChatGPT's image models and others at that level, which can't be    */
+/* downloaded to run on Modal, plus FLUX.1. (fal retired its endpoint */
+/* for custom checkpoints in late 2026, so furry models run on        */
+/* Civitai or Modal instead.)                                         */
 /* ------------------------------------------------------------------ */
 
+/*
+ * Each family of models on fal takes different input, so each has a function that turns a job
+ * into its request body. Checked against the "llms.txt" page of each model on fal.ai.
+ */
+
+/** FLUX.1: the only fal models here with steps, a seed and fal's own safety checker. */
+function fluxInput(job, settings) {
+  return {
+    prompt: job.prompt,
+    image_size: { width: job.width, height: job.height },
+    num_inference_steps: job.steps,
+    seed: job.seed,
+    num_images: 1,
+    enable_safety_checker: settings.safetyFilter !== false,
+  };
+}
+
+/** OpenAI's models: `quality` decides both the detail and the price. */
+function gptImageInput(job, settings) {
+  return {
+    prompt: job.prompt,
+    image_size: { width: job.width, height: job.height },
+    quality: gptQualityFor(settings).id,
+    num_images: 1,
+    output_format: 'jpeg',
+    output_compression: 95,
+  };
+}
+
+/** Google's Nano Banana takes a shape rather than a size; 1K is about a megapixel. */
+function nanoBananaInput(job) {
+  const shape = shapeOf(job.width, job.height);
+  return {
+    prompt: job.prompt,
+    aspect_ratio: { square: '1:1', portrait: '9:16', landscape: '16:9' }[shape],
+    resolution: '1K',
+    seed: job.seed,
+    num_images: 1,
+    output_format: 'jpeg',
+  };
+}
+
+function seedreamInput(job) {
+  return {
+    prompt: job.prompt,
+    image_size: { width: job.width, height: job.height },
+    num_images: 1,
+    output_format: 'jpeg',
+  };
+}
+
+/** Quality levels of ChatGPT's image models, with fal's price for a 1024x1024 image. */
+const GPT_QUALITIES = [
+  { id: 'low', label: 'Low: about 0.6¢ an image' },
+  { id: 'medium', label: 'Medium: about 1.3¢ an image' },
+  { id: 'high', label: 'High: about 5¢ an image' },
+  { id: 'max', label: 'Max: about 21¢ an image' },
+];
+
+function gptQualityFor(settings) {
+  return GPT_QUALITIES.find(q => q.id === settings.gptQuality) ?? GPT_QUALITIES.find(q => q.id === 'high');
+}
+
+/*
+ * `hasSeed: false` marks models that make a different image every time and take no seed.
+ * The app's safety filter setting is only sent to FLUX.1: the other makers always check
+ * prompts and images themselves.
+ */
+const GPT_IMAGE = {
+  group: "ChatGPT's image models (OpenAI)",
+  input: gptImageInput, sizes: GPT_IMAGE_SIZES, steps: null, hasSeed: false,
+};
+const OTHER_TOP_MODEL = { group: 'Others at that level', steps: null };
+const FLUX_1 = { group: 'FLUX.1', input: fluxInput, sizes: DEFAULT_SIZES };
+
 const FAL_MODELS = [
-  { id: 'fal-ai/flux/schnell', label: 'FLUX.1 [schnell]: fast, general purpose', shortName: 'FLUX.1 schnell', steps: 4 },
-  { id: 'fal-ai/flux/dev', label: 'FLUX.1 [dev]: general purpose, higher quality', shortName: 'FLUX.1 dev', steps: 28 },
-].map(model => ({ mode: 'normal', ...model }));
+  { ...GPT_IMAGE, id: 'openai/gpt-image-2.5/flare/text-to-image', label: 'GPT Image 2.5 Flare: ChatGPT 2.5', shortName: 'GPT Image 2.5 Flare' },
+  { ...GPT_IMAGE, id: 'openai/gpt-image-2.5/sunburst/text-to-image', label: 'GPT Image 2.5 Sunburst: finer', shortName: 'GPT Image 2.5 Sunburst' },
+  { ...GPT_IMAGE, id: 'openai/gpt-image-2.6/flare/text-to-image', label: 'GPT Image 2.6 Flare: newer', shortName: 'GPT Image 2.6 Flare' },
+  { ...GPT_IMAGE, id: 'openai/gpt-image-2.6/sunburst/text-to-image', label: 'GPT Image 2.6 Sunburst: finer', shortName: 'GPT Image 2.6 Sunburst' },
+  {
+    ...OTHER_TOP_MODEL, id: 'google/nano-banana-3', label: 'Nano Banana 3 (Google): about 5¢', shortName: 'Nano Banana 3',
+    input: nanoBananaInput, sizes: NANO_BANANA_SIZES,
+  },
+  {
+    ...OTHER_TOP_MODEL, id: 'bytedance/seedream/v5.5/text-to-image', label: 'Seedream 5.5 (ByteDance): 3¢', shortName: 'Seedream 5.5',
+    input: seedreamInput, sizes: SEEDREAM_SIZES, hasSeed: false,
+  },
+  { ...FLUX_1, id: 'fal-ai/flux/schnell', label: 'FLUX.1 [schnell]: fast, under 1¢', shortName: 'FLUX.1 schnell', steps: 4 },
+  { ...FLUX_1, id: 'fal-ai/flux/dev', label: 'FLUX.1 [dev]: general purpose, higher quality', shortName: 'FLUX.1 dev', steps: 28 },
+].map(model => ({ mode: 'normal', hasSeed: true, ...model }));
 
 /** The chosen model's settings (falls back to the first model if the saved one was removed). */
 function falModelFor(settings) {
@@ -262,15 +373,23 @@ const FalProvider = {
   modes: ['normal'],
 
   describe(settings) {
-    return `fal.ai · ${falModelFor(settings).shortName}`;
+    const model = falModelFor(settings);
+    const quality = model.input === gptImageInput ? ` (${gptQualityFor(settings).id} quality)` : '';
+    return `fal.ai · ${model.shortName}${quality}`;
   },
 
   defaultSteps(settings) {
     return falModelFor(settings).steps;
   },
 
-  modelOptions() {
-    return { isCheckpoint: false, guidance: null, negative: '', qualityTags: '', mode: 'normal', sizes: DEFAULT_SIZES, fixedSteps: false };
+  modelOptions(settings) {
+    const model = falModelFor(settings);
+    return {
+      isCheckpoint: false, guidance: null, negative: '', qualityTags: '',
+      mode: 'normal', sizes: model.sizes,
+      fixedSteps: model.steps == null, // only FLUX.1 has steps to choose
+      hasSeed: model.hasSeed,
+    };
   },
 
   /** fal's auth headers, read from settings each time so keys aren't stored in tickets. */
@@ -284,20 +403,12 @@ const FalProvider = {
   async submit(job, settings, signal) {
     const headers = this.headers(settings);
     const model = falModelFor(settings);
-    const input = {
-      prompt: job.prompt,
-      image_size: { width: job.width, height: job.height },
-      num_inference_steps: job.steps,
-      seed: job.seed,
-      num_images: 1,
-      enable_safety_checker: settings.safetyFilter !== false,
-    };
     const submitted = await requestJson(`https://queue.fal.run/${model.id}`, {
-      method: 'POST', headers, body: JSON.stringify(input), signal,
+      method: 'POST', headers, body: JSON.stringify(model.input(job, settings)), signal,
     }, 'fal.ai');
     const { status_url: statusUrl, response_url: responseUrl, cancel_url: cancelUrl } = submitted ?? {};
     if (!statusUrl || !responseUrl) throw new ProviderError('fal.ai accepted the job but sent back no status link.');
-    return { statusUrl, responseUrl, cancelUrl: cancelUrl ?? null, modelName: model.shortName };
+    return { statusUrl, responseUrl, cancelUrl: cancelUrl ?? null, modelName: model.shortName, noSeed: !model.hasSeed };
   },
 
   /** Polls until the GPU has finished, then fetches the result (a link to the image file). */
@@ -330,7 +441,7 @@ const FalProvider = {
     if (result.has_nsfw_concepts?.[0]) {
       throw new ProviderError('fal.ai\'s safety filter blocked this image. Reword the prompt, or turn the filter off in Settings.');
     }
-    return { imageUrl: image.url, seed: result.seed, model: ticket.modelName };
+    return { imageUrl: image.url, seed: result.seed, noSeed: ticket.noSeed === true, model: ticket.modelName };
   },
 
   /** Asks fal to drop the job, so you don't pay for an image nobody wants. */
@@ -349,6 +460,14 @@ const FalProvider = {
 /* ------------------------------------------------------------------ */
 
 const CIVITAI_API = 'https://orchestration.civitai.com/v2/consumer';
+
+/**
+ * What Stable Diffusion XL checkpoints have in common, on Civitai and on Modal. `isCheckpoint`
+ * marks the only models with a negative prompt, CFG and quality tags.
+ */
+const CHECKPOINT_DEFAULTS = {
+  isCheckpoint: true, steps: 28, guidance: 5.5, scheduler: 'eulerA', clipSkip: 2, loraFamily: 'sdxl',
+};
 
 /*
  * Models are named by Civitai "AIR" ids: urn:air:<family>:checkpoint:civitai:<modelId>@<versionId>.
@@ -416,7 +535,7 @@ const CIVITAI_MODELS = [
     negative: '',
   },
 ].map(model => ({
-  mode: 'furry', group: 'Furry models', steps: 28, guidance: 5.5, scheduler: 'eulerA', clipSkip: 2, loraFamily: 'sdxl', ...model,
+  mode: 'furry', group: 'Furry models', ...CHECKPOINT_DEFAULTS, ...model,
 }));
 
 function civitaiModelFor(settings) {
@@ -607,7 +726,45 @@ const MODAL_NORMAL_MODELS = [
   { id: 'z-image-turbo', label: 'Z-Image Turbo: photo-real, fast', shortName: 'Z-Image Turbo', steps: 9, loraFamily: 'zimageturbo' },
   { id: 'ernie-image-turbo', label: 'ERNIE-Image Turbo: rich scenes, improves short prompts', shortName: 'ERNIE-Image Turbo', steps: 8 },
   { id: 'flux2-klein-4b', label: 'FLUX.2 [klein] 4B: quickest', shortName: 'FLUX.2 klein 4B', steps: 4, loraFamily: 'flux2-klein-4b' },
-].map(model => ({ mode: 'normal', fixedSteps: true, sizes: DEFAULT_SIZES, ...model }));
+].map(model => ({ mode: 'normal', group: 'General models', fixedSteps: true, sizes: DEFAULT_SIZES, ...model }));
+
+/*
+ * 3D animation models on Modal, in Normal mode: Stable Diffusion XL checkpoints from Civitai
+ * for characters like those in 3D-animated films. The ids match ANIMATION_CHECKPOINTS in
+ * modal_service/app.py. Like the furry checkpoints, they work best with short descriptions or
+ * tags, and take SDXL LoRAs. The general models with the "3D animation" style (styles.js) are
+ * the other way to get this look: they follow long descriptions better.
+ * The model pages give few settings, so these tags, negatives and CFG are ones that tested well.
+ */
+const ANIMATION_NEGATIVE = 'worst quality, low quality, lowres, blurry, bad anatomy, bad hands, extra digits, deformed, signature, watermark, text';
+const MODAL_ANIMATION_MODELS = [
+  {
+    id: 'dynavision-xl-v061',
+    label: 'DynaVision XL: animated-film look',
+    shortName: 'DynaVision XL',
+    // https://civitai.com/models/122606 by socalguitarist. Made for simple prompts.
+    qualityTags: '3d animated movie still, stylized 3d character render, highly detailed',
+    negative: `${ANIMATION_NEGATIVE}, flat 2d drawing`,
+  },
+  {
+    id: 'samaritan-3d-cartoon-v4',
+    label: 'Samaritan 3D Cartoon: exaggerated',
+    shortName: 'Samaritan 3D Cartoon',
+    // https://civitai.com/models/81270 by PromptSharingSamaritan
+    qualityTags: '3d cartoon, 3d animated movie still, highly detailed',
+    negative: `${ANIMATION_NEGATIVE}, flat 2d drawing`,
+    guidance: 6,
+  },
+  {
+    id: 'tunix-3d-pony-v1',
+    label: 'TUNIX 3D Pony: detailed, game-like',
+    shortName: 'TUNIX 3D Pony',
+    // https://civitai.com/models/558362 by ZyloO. The score tags are from the model page.
+    qualityTags: 'score_9, score_8_up, score_7_up, 3d, blender \\(medium\\)',
+    negative: `score_4, score_5, score_6, ${ANIMATION_NEGATIVE}`,
+    guidance: 6,
+  },
+].map(model => ({ ...CHECKPOINT_DEFAULTS, mode: 'normal', group: '3D animation models', sizes: DEFAULT_SIZES, ...model }));
 
 /*
  * The general models again, in Furry mode: FURRY_LEAD_IN goes before the prompt, so they draw
@@ -631,7 +788,6 @@ const MODAL_GENERAL_FURRY_MODELS = GENERAL_FURRY_ORDER.map(id => MODAL_NORMAL_MO
   mode: 'furry',
   group: 'General models, made furry',
   promptLeadIn: FURRY_LEAD_IN,
-  startTimes: 'normal', // a large model: it starts like the Normal ones
 }));
 
 /** Video models on Modal: 5-second clips with sound, at about 540p. */
@@ -643,16 +799,13 @@ const MODAL_VIDEO_MODELS = [
 
 /**
  * Every model the Modal service can run, in menu order: the furry checkpoints (with the same
- * defaults as on Civitai), the general models made furry, then the Normal and Video models.
+ * defaults as on Civitai), the general models made furry, then the Normal models (general and
+ * 3D animation) and the Video models.
  */
 const MODAL_MODELS = [
-  ...CIVITAI_MODELS.filter(m => m.air), ...MODAL_GENERAL_FURRY_MODELS, ...MODAL_NORMAL_MODELS, ...MODAL_VIDEO_MODELS,
+  ...CIVITAI_MODELS.filter(m => m.air), ...MODAL_GENERAL_FURRY_MODELS,
+  ...MODAL_NORMAL_MODELS, ...MODAL_ANIMATION_MODELS, ...MODAL_VIDEO_MODELS,
 ];
-
-/** True for the furry SDXL checkpoints: the only models with a negative prompt, CFG and quality tags. */
-function isFurryCheckpoint(model) {
-  return model.mode === 'furry' && !model.serviceModel;
-}
 
 function modalModelFor(settings) {
   return MODAL_MODELS.find(m => m.id === settings.modalModel) ?? MODAL_MODELS[0];
@@ -673,12 +826,18 @@ function modalCompareModels(settings) {
   return modalModelsInMode(modalModelFor(settings).mode);
 }
 
-/** How long a GPU of each mode usually takes to start, for the waiting message. */
+/** How long the GPU of each kind of model usually takes to start, for the waiting message. */
 const MODAL_START_TIMES = {
-  furry: { usual: 'usually 10–30 seconds', patienceMs: 60_000 },
-  normal: { usual: 'about 1 minute: the model is large', patienceMs: 3 * 60_000 },
+  checkpoint: { usual: 'usually 10–30 seconds', patienceMs: 60_000 },
+  general: { usual: 'about 1 minute: the model is large', patienceMs: 3 * 60_000 },
   video: { usual: '1–3 minutes for a video, start-up included', patienceMs: 4 * 60_000 },
 };
+
+/** The MODAL_START_TIMES key for a model. */
+function modalModelKind(model) {
+  if (model.isCheckpoint) return 'checkpoint';
+  return model.mode === 'video' ? 'video' : 'general';
+}
 
 const ModalProvider = {
   id: 'modal',
@@ -702,8 +861,7 @@ const ModalProvider = {
   modelOptions(settings) {
     const model = modalModelFor(settings);
     return {
-      // Only the furry SDXL checkpoints take a negative prompt, CFG and quality tags.
-      isCheckpoint: isFurryCheckpoint(model),
+      isCheckpoint: model.isCheckpoint === true, // has a negative prompt, CFG and quality tags
       guidance: model.guidance ?? null,
       negative: model.negative ?? '',
       qualityTags: model.qualityTags ?? '',
@@ -743,7 +901,7 @@ const ModalProvider = {
       steps: job.steps,
       seed: job.seed,
     };
-    if (isFurryCheckpoint(model)) {
+    if (model.isCheckpoint) {
       // Same rule as Civitai: the safety filter steers away from mature results.
       body.negative_prompt = settings.safetyFilter === false
         ? (job.negativePrompt ?? '')
@@ -763,14 +921,14 @@ const ModalProvider = {
       method: 'POST', headers: this.headers(settings), body: JSON.stringify(body), signal,
     }, 'Modal');
     if (!started?.call_id) throw new ProviderError('Modal accepted the request but sent back no job ID.');
-    // `kind` picks the waiting message's start-up time (MODAL_START_TIMES).
-    return { base, callId: started.call_id, modelName: model.shortName ?? model.label, kind: model.startTimes ?? model.mode };
+    return { base, callId: started.call_id, modelName: model.shortName ?? model.label, kind: modalModelKind(model) };
   },
 
   async wait(ticket, settings, onStatus, signal) {
     const headers = this.headers(settings);
     const url = `${ticket.base}/result/${encodeURIComponent(ticket.callId)}`;
-    const start = MODAL_START_TIMES[ticket.kind] ?? MODAL_START_TIMES.furry;
+    // Jobs saved by earlier versions have the kinds "furry" (checkpoints) and "normal".
+    const start = MODAL_START_TIMES[ticket.kind === 'normal' ? 'general' : ticket.kind] ?? MODAL_START_TIMES.checkpoint;
     const noun = ticket.kind === 'video' ? 'video' : 'image';
 
     // When every GPU type is busy, Modal queues the job until one frees up; after the usual

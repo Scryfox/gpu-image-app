@@ -42,6 +42,8 @@ const FURRY_ART_STYLES = [
 
 const BUILT_IN_STYLES = [
   ...FURRY_ART_STYLES,
+  // In plain words: the general models turn this into a character from an animated film.
+  { id: '3d-animation', name: '3D animation', text: '3D animated movie still, stylized 3D character render, smooth sculpted shapes, expressive face, big eyes, soft global illumination, detailed materials' },
   { id: 'anime', name: 'Anime', text: 'anime coloring, cel shading, vibrant colors, clean lineart' },
   { id: 'watercolor', name: 'Watercolor', text: 'watercolor \\(medium\\), traditional media, soft colors, paper texture' },
   { id: 'oil-painting', name: 'Oil painting', text: 'oil painting \\(medium\\), painterly, visible brush strokes, rich colors' },

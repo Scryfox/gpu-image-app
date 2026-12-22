@@ -4,7 +4,8 @@ This folder is a small service that runs three kinds of model on [Modal](https:/
 
 - **Furry**: the furry checkpoints (Lox's Furry Land and others), downloaded from Civitai.
 - **Normal**: general-purpose image models from Hugging Face (Qwen-Image 2.1, Z-Image Turbo,
-  ERNIE-Image Turbo, FLUX.2 [klein] 4B).
+  ERNIE-Image Turbo, FLUX.2 [klein] 4B), and 3D-animation checkpoints from Civitai
+  (DynaVision XL, Samaritan 3D Cartoon, TUNIX 3D Pony).
 - **Video**: 5-second clips with sound (LTX-2.3, Kandinsky 6 Pro and Lite).
 
 A GPU starts when the app asks for an image or video and shuts down about 30 seconds after the
@@ -41,16 +42,17 @@ https://github.com/Scryfox/gpu-image-app/settings/secrets/actions and tap
 **5. Deploy.** Open https://github.com/Scryfox/gpu-image-app/actions, choose
 **Deploy GPU service to Modal**, tap **Run workflow**. The service is deployed first, then the
 models are downloaded into Modal storage. The models box takes `all` (the default), a group
-(`furry`, `normal`, `video`), or model ids separated by commas, e.g.
+(`furry`, `3d`, `normal`, `video`), or model ids separated by commas, e.g.
 `lox-furry-land-v5,z-image-turbo`. Models already downloaded are skipped.
 
 | Group | Size | First download |
 |---|---|---|
 | `furry` (6 models) | about 7 GB each, 40 GB in all | about 10 minutes |
-| `normal` (5 models) | 16–33 GB each, about 150 GB in all | about 30–60 minutes |
+| `3d` (3 models) | about 7 GB each, 20 GB in all | about 5 minutes |
+| `normal` (8 models, `3d` included) | 7–33 GB each, about 170 GB in all | about 30–60 minutes |
 | `video` (3 models) | 27–95 GB each, about 200 GB in all | about 1–2 hours |
 
-Modal storage is free up to 1 TiB a month, so `all` (about 400 GB) costs nothing to keep. The
+Modal storage is free up to 1 TiB a month, so `all` (about 420 GB) costs nothing to keep. The
 run's summary lists each model as downloaded, already there, or failed; a failed one can be
 retried by running the workflow again with its id.
 
@@ -62,7 +64,8 @@ retried by running the workflow again with its id.
 
 - **The very first image** of each model takes a few minutes: Modal builds the software
   image and saves a snapshot of the loaded model. After that, a GPU starts in roughly
-  10–30 seconds for Furry models and about a minute for Normal models, which are bigger.
+  10–30 seconds for the furry and 3D animation models and about a minute for the general
+  models, which are bigger.
 - **Videos** take about 1–3 minutes from tapping Generate, start-up included (in testing:
   LTX-2.3 and Kandinsky 6 Lite about 70 seconds, Kandinsky 6 Pro about 3 minutes). You can
   close the app while you wait.
@@ -73,21 +76,21 @@ retried by running the workflow again with its id.
 - **Several images at once:** the images of a batch queue up for the same GPU, one after
   another, so you pay for one start-up instead of several.
 - **Busy GPUs:** each kind of model asks for several GPU types in turn, so it isn't stuck
-  when one is sold out: Furry an L4, then an A10G, then an L40S; Normal an L40S, then an
+  when one is sold out: furry and 3D animation an L4, then an A10G, then an L40S; general an L40S, then an
   A100 (80 GB), then an H100, except Qwen-Image, which needs 80 GB: an A100 (80 GB), then
   an H100, then an H200; Video an H200, then a B200. If all are busy, the job waits in
   Modal's queue.
 - **Cost:** the GPU is billed per second, including the 30 idle seconds after each result.
-  Roughly, from Modal's prices: a Furry image 1–2¢; a Normal image 3–6¢ on its own, less in a
+  Roughly, from Modal's prices: a furry or 3D animation image 1–2¢; a general-model image 3–6¢ on its own, less in a
   row; a video 10–40¢, most of it the start-up. Check modal.com → Usage for real numbers.
-- **LoRAs:** the Furry models, Z-Image Turbo and FLUX.2 klein 4B take LoRAs from Civitai
+- **LoRAs:** the furry and 3D animation models, Z-Image Turbo and FLUX.2 klein 4B take LoRAs from Civitai
   (see the app's README). The service downloads each one the first time it's used, using the
   `CIVITAI_TOKEN` secret, and keeps it in the `gpu-image-models` volume, so that image takes a
   few seconds longer. A warm GPU keeps the last 8 LoRAs loaded. LoRAs whose authors don't allow
   downloads, files over 1.5 GB, and LoRAs made for other models are refused with a message.
 - **Safety filter:** with it on, the app adds "nsfw, explicit, suggestive" to the negative
-  prompt of the Furry models. Turning it off removes that. The Normal and Video models take no
-  negative prompt, so the switch doesn't affect them. Nothing else filters the results, so
+  prompt of the furry and 3D animation models. Turning it off removes that. The general and
+  video models take no negative prompt, so the switch doesn't affect them. Nothing else filters the results, so
   follow Modal's terms of service.
 
 ## Testing the models
@@ -100,13 +103,15 @@ about $1–2 for all the Normal and Video models. To test LoRAs too, put Civitai
 `123456:0.8,789012`: each model gets the ones made for it.
 
 To see how models handle a particular prompt, fill in **prompt** (and **size**, e.g.
-`1024x1024`, for quicker images) and tick **thumbnails**: a small copy of each image is printed
+`1024x1024`, for quicker images; **negative** and **guidance** for the furry and 3D animation
+models) and tick **thumbnails**: a small copy of each image is printed
 in the run's log. The repository is public, so anyone can see that prompt and those copies.
 
 ## Changing things
 
-- **Add a furry model:** add it to `CHECKPOINTS` in `app.py` (name → Civitai version id), add
-  the same id to the app's model list in `providers.js`, then run the workflow with that id.
+- **Add a furry or 3D animation model:** add it to `FURRY_CHECKPOINTS` or `ANIMATION_CHECKPOINTS`
+  in `app.py` (name → Civitai version id), add the same id to `CIVITAI_MODELS` or
+  `MODAL_ANIMATION_MODELS` in `providers.js`, then run the workflow with that id.
 - **Add a Hugging Face model:** add a `HubModel` to `HUB_MODELS` in `app.py` (repository,
   commit, diffusers pipeline class, `kind` "image" or "video", and its settings), add the
   same id to `MODAL_NORMAL_MODELS` or `MODAL_VIDEO_MODELS` in `providers.js`, then run the

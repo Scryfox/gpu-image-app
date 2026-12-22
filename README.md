@@ -8,8 +8,9 @@ like an app.
 
 - **Furry**: furry-art models (Stable Diffusion XL checkpoints such as Lox's Furry Land), on
   Civitai or your own Modal service.
-- **Normal**: general-purpose image models (Qwen-Image 2.1, Z-Image, ERNIE-Image, FLUX.2),
-  on your Modal service (or FLUX.1 on fal.ai).
+- **Normal**: general-purpose image models (Qwen-Image 2.1, Z-Image, ERNIE-Image, FLUX.2) and
+  3D-animation models on your Modal service, and ChatGPT's own image models (GPT Image 2.5 and
+  2.6), Nano Banana 3, Seedream 5.5 and FLUX.1 on fal.ai.
 - **Video**: 5-second clips with sound (LTX-2.3, Kandinsky 6), on your Modal service.
 
 Each mode has its own model menu and its own History, and the app remembers your provider and
@@ -18,7 +19,8 @@ images. Swiping, the "3 of 12" counter and **Delete all** only cover the open mo
 finishes while another mode is open, it goes to its own mode's History and a note says where.
 (Images from before modes existed are sorted for you: FLUX images from fal.ai or RunPod go to
 Normal, the rest to Furry.) If a mode needs a provider you haven't
-set up yet (Video needs Modal), a note under the switch says so.
+set up yet (Video needs Modal), a note under the switch says so. In Normal mode the Model menu
+lists the models of both Modal and fal.ai: picking one switches to its provider.
 
 ## How it works
 
@@ -49,7 +51,8 @@ video) with each Modal model of the current mode, from the same prompt and seed.
 uses its own size for the chosen shape, and its own recommended tags, negative prompt and CFG
 (anything typed under Advanced applies to all). Swipe through the results to compare; each is
 labelled with its model. In Furry mode that's 11 images: the 6 furry models and the 5 general
-models made furry (below).
+models made furry (below). In Normal mode it's 8: the 5 general models and the 3 for 3D
+animation. The fal.ai models aren't part of it.
 
 **Furry art from the general models (Modal).** In Furry mode, the Model menu on Modal has two
 groups: **Furry models** (made for furry art) and **General models, made furry**: Qwen-Image
@@ -76,9 +79,29 @@ History, and the same models without the lead-in are still in Normal mode. From 
   Z-Image Turbo from Civitai.
 - They cost like Normal images (a few cents each) and start like them (about a minute).
 
+**3D animation characters.** Two ways to get the look of a 3D-animated film:
+
+- **The "3D animation" style** in the Style menu, with any model. In plain sentences, on the
+  general models (Qwen-Image, Z-Image and FLUX.2 did it best in testing; ERNIE leans realistic)
+  or ChatGPT's image models, it follows detailed descriptions most closely. It works in Furry
+  mode too.
+- **The 3D animation models** in Normal mode on Modal: DynaVision XL (the classic animated-film
+  look), Samaritan 3D Cartoon (rounder and more exaggerated) and TUNIX 3D Pony (detailed, like a
+  game character). They always draw 3D, cost as little as the furry models, and take SDXL LoRAs
+  and a negative prompt, but they miss details in long descriptions more often.
+
+**ChatGPT's image models (fal.ai).** GPT Image 2.5 is OpenAI's ChatGPT Images 2.5
+for use in other apps. It can't be downloaded to run on Modal, so the app uses it through fal.ai,
+paid per image. *Flare* is
+the quicker version, *Sunburst* takes longer and draws finer detail, and 2.6 is a newer version of
+both. They follow long descriptions closely and spell signs and labels correctly. Choose their
+**quality** in Settings → fal.ai: Low already looks good and costs a tenth of High. They have no
+seed, steps or negative prompt, so Advanced hides, and OpenAI's own content filter always
+applies. The nearest model you can run on Modal is Qwen-Image 2.1.
+
 **Shape and size.** Square, Portrait and Landscape give each model the size it was made for:
 1024×1024 (and 768×1344) for most image models, 2048×2048 (and 1536×2752) for Qwen-Image,
-about 540p for video. The size is shown under the Shape chips.
+1024×1024 (and 1024×1536) for GPT Image, about 540p for video. The size is shown under the Shape chips.
 
 **Videos.** A finished video plays on a loop, silently at first (phones only autoplay silent
 video): tap **Sound off** to hear it, **Pause** to stop it. Swipe between videos and images as
@@ -122,7 +145,8 @@ Which models take which LoRAs:
 
 | Models | LoRAs made for (Civitai "Base Model") | Runs on |
 |---|---|---|
-| All Furry models | SDXL 1.0, Pony, Illustrious or NoobAI | Civitai or Modal |
+| The furry models (not the general ones made furry) | SDXL 1.0, Pony, Illustrious or NoobAI | Civitai or Modal |
+| Normal: the 3D animation models | SDXL 1.0, Pony, Illustrious or NoobAI | Modal |
 | Normal: Z-Image Turbo | ZImageTurbo | Modal |
 | Normal: FLUX.2 klein 4B | Flux.2 Klein 4B (not other FLUX.2 models) | Modal |
 
@@ -144,7 +168,7 @@ No GPU is left running between images: you pay per image or per second of GPU ti
 |---|---|---|
 | **Civitai** (default, furry models) | Civitai API key + Buzz on your Civitai account | About 3 Buzz per image (1,000 Buzz = $1) |
 | **Modal** (your own GPU service: furry, normal and video models) | A Modal account + a one-time deploy from GitHub: see [`modal_service/README.md`](modal_service/README.md) | Furry about 1–2¢ per image, Normal a few cents, Video roughly 10–40¢ per clip |
-| **fal.ai** (FLUX.1, normal images) | API key from https://fal.ai/dashboard/keys | FLUX schnell is about $0.003 per megapixel |
+| **fal.ai** (ChatGPT's image models, Nano Banana 3, Seedream 5.5, FLUX.1: normal images) | API key from https://fal.ai/dashboard/keys, and credit on your fal account | See [the table below](#top-hosted-models-falai) |
 | **RunPod Serverless** | API key + an endpoint ID (a public one, or one you deployed) | Per second of GPU time |
 | **Demo** | Nothing | Free. Draws a placeholder locally, so you can try the app |
 
@@ -192,6 +216,15 @@ Action. Step-by-step instructions are in [`modal_service/README.md`](modal_servi
 | **ERNIE-Image Turbo** | Busy scenes; expands short prompts for you | [baidu/ERNIE-Image-Turbo](https://huggingface.co/baidu/ERNIE-Image-Turbo) | Apache 2.0 |
 | **FLUX.2 [klein] 4B** | Quickest (4 steps), good for drafts | [black-forest-labs/FLUX.2-klein-4B](https://huggingface.co/black-forest-labs/FLUX.2-klein-4B) | Apache 2.0 |
 
+**3D animation models** (Normal mode; Stable Diffusion XL checkpoints, on the same GPUs and at the
+same cost as the furry models):
+
+| Model | Look | Civitai page |
+|---|---|---|
+| **DynaVision XL** v0.6.1 | Animated-film characters, warm and detailed | https://civitai.com/models/122606, by socalguitarist |
+| **Samaritan 3D Cartoon** v4 | Rounder, exaggerated cartoon faces | https://civitai.com/models/81270, by PromptSharingSamaritan |
+| **TUNIX 3D Pony** v1 | Detailed, like a game character | https://civitai.com/models/558362, by ZyloO |
+
 **Video models** (5 seconds at 24 fps with sound, about 540p; run on an H200 or B200 GPU):
 
 | Model | Good at | Hugging Face page | Licence |
@@ -200,13 +233,29 @@ Action. Step-by-step instructions are in [`modal_service/README.md`](modal_servi
 | **Kandinsky 6 Pro** | Best motion and detail, slower | [kandinskylab/Kandinsky-6.0-Pro-distill-5s-Diffusers](https://huggingface.co/kandinskylab/Kandinsky-6.0-Pro-distill-5s-Diffusers) | MIT |
 | **Kandinsky 6 Lite** | Quick drafts | [kandinskylab/Kandinsky-6.0-Lite-distill-5s-Diffusers](https://huggingface.co/kandinskylab/Kandinsky-6.0-Lite-distill-5s-Diffusers) | MIT |
 
-These Normal and Video models are "distilled": they make a result in a few steps and take no
+The general and video models are "distilled": they make a result in a few steps and take no
 negative prompt or CFG, so Advanced shows only Seed (plus Steps for Qwen-Image 2.1). Describe
 what you want in plain sentences; for video, say what moves and what can be heard.
 
-**Safety filter on Modal:** for the Furry models the switch adds safe-content words to the
-negative prompt. The Normal and Video models have no negative prompt, so **the filter has no
-effect on them**: nothing filters what they make.
+**Safety filter on Modal:** for the furry and 3D animation models the switch adds safe-content
+words to the negative prompt. The general and video models have no negative prompt, so **the filter
+has no effect on them**: nothing filters what they make.
+
+### Top hosted models (fal.ai)
+
+These companies don't release their models, so fal.ai runs them and charges per image. Prices are
+fal's, checked in December 2026; see each model's page for the current ones.
+
+| Model | Price | fal.ai page |
+|---|---|---|
+| **GPT Image 2.5 Flare / Sunburst** (OpenAI) | 1024×1024: Low 0.6¢, Medium 1.3¢, High 5.3¢ (default), Max 21¢. Portrait and landscape cost about a fifth less | [Flare](https://fal.ai/models/openai/gpt-image-2.5/flare/text-to-image), [Sunburst](https://fal.ai/models/openai/gpt-image-2.5/sunburst/text-to-image) |
+| **GPT Image 2.6 Flare / Sunburst** (OpenAI) | The same price per token as 2.5 | [Flare](https://fal.ai/models/openai/gpt-image-2.6/flare/text-to-image), [Sunburst](https://fal.ai/models/openai/gpt-image-2.6/sunburst/text-to-image) |
+| **Nano Banana 3** (Google) | About 5¢ | [Nano Banana 3](https://fal.ai/models/google/nano-banana-3) |
+| **Seedream 5.5** (ByteDance) | 3¢, at 1536×1536 or 1216×2128 | [Seedream 5.5](https://fal.ai/models/bytedance/seedream/v5.5/text-to-image) |
+| **FLUX.1 schnell / dev** | schnell about 0.3¢ per megapixel | [schnell](https://fal.ai/models/fal-ai/flux/schnell), [dev](https://fal.ai/models/fal-ai/flux/dev) |
+
+The app's **safety filter** switch only affects FLUX.1 here. The other makers check prompts and
+images themselves and sometimes refuse one; the app then shows their message.
 
 For RunPod, the JSON sent to the worker is editable in Settings, because each worker expects
 different input. The app finds the image in the worker's output whether it's a URL or base64.

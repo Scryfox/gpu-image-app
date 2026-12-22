@@ -83,8 +83,9 @@ History, and the same models without the lead-in are still in Normal mode. From 
 
 - **The "3D animation" style** in the Style menu, with any model. In plain sentences, on the
   general models (Qwen-Image, Z-Image and FLUX.2 did it best in testing; ERNIE leans realistic)
-  or ChatGPT's image models, it follows detailed descriptions most closely. It works in Furry
-  mode too.
+  or ChatGPT's image models, it follows detailed descriptions most closely. For 3D furry
+  characters, use it in Furry mode with a general model made furry (Z-Image, FLUX.2 or Qwen): the
+  furry models themselves only move partway, to smoother shading.
 - **The 3D animation models** in Normal mode on Modal: DynaVision XL (the classic animated-film
   look), Samaritan 3D Cartoon (rounder and more exaggerated) and TUNIX 3D Pony (detailed, like a
   game character). They always draw 3D, cost as little as the furry models, and take SDXL LoRAs

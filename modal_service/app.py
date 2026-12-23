@@ -96,6 +96,11 @@ class HubModel:
     lora_family: str | None = None
 
 
+# diffusers cuts Z-Image and FLUX.2 prompts at 512 tokens (about 350-400 words) without saying
+# so. Both can read more; this covers the longest prompt the API accepts (4000 characters) in
+# ordinary English. The other models here read the whole prompt already.
+MAX_PROMPT_TOKENS = 1024
+
 HUB_MODELS = {
     # ---- Normal: general-purpose image models, all free to download (no account needed) ----
     # Qwen-Image 2.1 (Alibaba, Sept 2026): the top-ranked open image model on LMArena in late
@@ -118,7 +123,8 @@ HUB_MODELS = {
     "z-image-turbo": HubModel(
         repo="Tongyi-MAI/Z-Image-Turbo", revision="f332072aa78be7aecdf3ee76d5c247082da564a6",
         pipeline="ZImagePipeline", kind="image",
-        settings={"num_inference_steps": 9, "guidance_scale": 0.0},  # 9 steps = 8 model passes
+        # 9 steps = 8 model passes. Prompt length: see MAX_PROMPT_TOKENS.
+        settings={"num_inference_steps": 9, "guidance_scale": 0.0, "max_sequence_length": MAX_PROMPT_TOKENS},
         lora_family="zimageturbo",
     ),
     # ERNIE-Image Turbo (Baidu, Apr 2026): rewrites short prompts with its own prompt
@@ -132,7 +138,7 @@ HUB_MODELS = {
     "flux2-klein-4b": HubModel(
         repo="black-forest-labs/FLUX.2-klein-4B", revision="e7b7dc27f91deacad38e78976d1f2b499d76a294",
         pipeline="Flux2KleinPipeline", kind="image",
-        settings={"num_inference_steps": 4, "guidance_scale": 1.0},
+        settings={"num_inference_steps": 4, "guidance_scale": 1.0, "max_sequence_length": MAX_PROMPT_TOKENS},
         skip=("flux-2-klein-4b.safetensors",),  # single-file copy of the transformer folder
         lora_family="flux2-klein-4b",
     ),
@@ -989,21 +995,27 @@ def thumbnail_base64(image_base64: str, longest_side: int = 384) -> str:
 
 SMOKE_PROMPT = "A red fox sitting in a snowy forest at sunrise, soft golden light, highly detailed"
 SMOKE_SIZES = {"checkpoint": (1024, 1024), "image": (2048, 2048), "video": (960, 544)}
+SMOKE_SEED = 1234
 
 
 @app.local_entrypoint()
 def smoke_test(models: str = "normal,video", out_dir: str = "smoke-test", loras: str = "",
                prompt: str = "", negative: str = "", guidance: float = 5.5, size: str = "",
-               thumbnails: bool = False):
+               thumbnails: bool = False, seeds: int = 1):
     """
     Makes one test output per model on the deployed service and saves it to `out_dir`, printing
     how long each took (the first call after a deploy includes loading the model).
     `loras` adds LoRAs: Civitai version ids with optional strengths, e.g. "123456:0.8,789012".
     Each model gets the ones made for its family (see LORA_FAMILIES), looked up on Civitai.
     `prompt` replaces the fixed test prompt, and `size` ("1024x1024") the usual test size of
-    images. `negative` and `guidance` are for the SDXL checkpoints, the only models with those. `thumbnails` prints a small JPEG of each image to the log (as "THUMB <model> <base64>"),
+    images. `negative` and `guidance` are for the SDXL checkpoints, the only models with those.
+    `thumbnails` prints a small JPEG of each image to the log (as "THUMB <name> <base64>"),
     for checking results where the attached files can't be opened; it needs Pillow.
+    To compare wordings, put "||" between several prompts, and make each with several `seeds`:
+    the outputs are then named "<model>.p<prompt number>.s<seed number>".
     """
+    prompts = [text.strip() for text in prompt.split("||") if text.strip()] or [SMOKE_PROMPT]
+    variants = [(p, s) for p in range(len(prompts)) for s in range(max(1, seeds))]
     loras_by_family: dict[str, list[dict]] = {}
     for item in filter(None, (part.strip() for part in loras.split(","))):
         version_id, _, strength = item.partition(":")
@@ -1019,30 +1031,32 @@ def smoke_test(models: str = "normal,video", out_dir: str = "smoke-test", loras:
         width, height = SMOKE_SIZES[kind]
         if size and kind != "video":
             width, height = (int(side) for side in size.lower().split("x"))
-        args = {"prompt": prompt or SMOKE_PROMPT, "width": width, "height": height, "seed": 1234}
+        model_loras = loras_by_family.get(lora_family_for(model_id), []) if kind != "video" else []
+        # What each kind of worker needs besides the prompt, size and seed.
+        extra = {
+            "checkpoint": {"negative_prompt": negative, "steps": 28, "guidance": guidance, "loras": model_loras},
+            "image": {"steps": 40, "loras": model_loras},
+            "video": {},
+        }[kind]
         worker = modal.Cls.from_name(APP_NAME, worker_name(model_id))(model_id=model_id)
-        started = time.monotonic()
-        try:
-            model_loras = loras_by_family.get(lora_family_for(model_id), []) if kind != "video" else []
-            if kind == "checkpoint":
+        for prompt_index, seed_index in variants:
+            name = model_id if len(variants) == 1 else f"{model_id}.p{prompt_index + 1}.s{seed_index + 1}"
+            started = time.monotonic()
+            try:
                 output = worker.generate.remote(
-                    negative_prompt=negative, steps=28, guidance=guidance, loras=model_loras, **args)
-            elif kind == "image":
-                output = worker.generate.remote(steps=40, loras=model_loras, **args)
-            else:
-                output = worker.generate.remote(**args)
-        except Exception as error:
-            failures += 1
-            print(f"{model_id}: FAILED after {time.monotonic() - started:.0f} s: {type(error).__name__}: {error}")
-            continue
-        seconds = time.monotonic() - started
-        for key, extension in (("image", "jpg"), ("video", "mp4"), ("poster", "poster.jpg")):
-            if key in output:
-                Path(out_dir, f"{model_id}.{extension}").write_bytes(base64.b64decode(output[key]))
-        size_mb = len(output.get("video") or output.get("image") or "") * 3 / 4 / 1e6
-        with_loras = f", {len(model_loras)} LoRA(s)" if model_loras else ""
-        print(f"{model_id}: OK in {seconds:.0f} s ({size_mb:.1f} MB{with_loras})")
-        if thumbnails and (output.get("image") or output.get("poster")):
-            print(f"THUMB {model_id} {thumbnail_base64(output.get('image') or output['poster'])}")
+                    prompt=prompts[prompt_index], width=width, height=height, seed=SMOKE_SEED + seed_index, **extra)
+            except Exception as error:
+                failures += 1
+                print(f"{name}: FAILED after {time.monotonic() - started:.0f} s: {type(error).__name__}: {error}")
+                continue
+            seconds = time.monotonic() - started
+            for key, extension in (("image", "jpg"), ("video", "mp4"), ("poster", "poster.jpg")):
+                if key in output:
+                    Path(out_dir, f"{name}.{extension}").write_bytes(base64.b64decode(output[key]))
+            size_mb = len(output.get("video") or output.get("image") or "") * 3 / 4 / 1e6
+            with_loras = f", {len(model_loras)} LoRA(s)" if model_loras else ""
+            print(f"{name}: OK in {seconds:.0f} s ({size_mb:.1f} MB{with_loras})")
+            if thumbnails and (output.get("image") or output.get("poster")):
+                print(f"THUMB {name} {thumbnail_base64(output.get('image') or output['poster'])}")
     if failures:
-        raise SystemExit(f"{failures} model(s) failed.")
+        raise SystemExit(f"{failures} test(s) failed.")

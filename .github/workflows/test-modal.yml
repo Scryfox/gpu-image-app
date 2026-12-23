@@ -17,7 +17,7 @@ on:
         default: ''
         required: false
       prompt:
-        description: 'Optional test prompt instead of the fixed one. This repository is public: anyone can see what you type here.'
+        description: 'Optional test prompt instead of the fixed one ("||" between several to compare). Public: anyone can see what you type here.'
         default: ''
         required: false
       negative:
@@ -27,6 +27,10 @@ on:
       guidance:
         description: 'CFG (prompt strength), for the furry and 3D checkpoints'
         default: '5.5'
+        required: false
+      seeds:
+        description: 'Images per prompt, each with another seed'
+        default: '1'
         required: false
       size:
         description: 'Optional image size instead of the usual test size, e.g. 1024x1024'
@@ -64,12 +68,13 @@ jobs:
           PROMPT: ${{ inputs.prompt }}
           NEGATIVE: ${{ inputs.negative }}
           GUIDANCE: ${{ inputs.guidance }}
+          SEEDS: ${{ inputs.seeds }}
           SIZE: ${{ inputs.size }}
           THUMBNAILS: ${{ inputs.thumbnails }}
         run: |
           thumbnails=$([ "$THUMBNAILS" = "true" ] && echo --thumbnails || echo --no-thumbnails)
           modal run modal_service/app.py::smoke_test --models "$MODELS" --loras "$LORAS" \
-            --prompt "$PROMPT" --negative "$NEGATIVE" --guidance "$GUIDANCE" --size "$SIZE" $thumbnails --out-dir smoke-test 2>&1 | tee test.log
+            --prompt "$PROMPT" --negative "$NEGATIVE" --guidance "$GUIDANCE" --seeds "$SEEDS" --size "$SIZE" $thumbnails --out-dir smoke-test 2>&1 | tee test.log
           status=${PIPESTATUS[0]}
           {
             echo "## Results (time includes starting the GPU and loading the model)"

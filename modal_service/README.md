@@ -71,8 +71,11 @@ retried by running the workflow again with its id.
   close the app while you wait.
 - **Images in a row** are fast (about 10–15 seconds each for Furry, a little longer for
   Normal) while the GPU is still on.
-- **Long prompts and weights:** the whole prompt is used, however long (it's read in
-  75-token pieces, as on Civitai), and `(word:1.3)`, `(word)` and `[word]` change emphasis.
+- **Long prompts and weights:** prompts can be up to 4000 characters; longer ones are refused
+  with a message, not cut. The furry and 3D animation models read the whole prompt in 75-token
+  pieces, as on Civitai, and `(word:1.3)`, `(word)` and `[word]` change emphasis. Z-Image and
+  FLUX.2 read 1024 tokens, which covers 4000 characters of ordinary English (`MAX_PROMPT_TOKENS`
+  in `app.py`).
 - **Several images at once:** the images of a batch queue up for the same GPU, one after
   another, so you pay for one start-up instead of several.
 - **Busy GPUs:** each kind of model asks for several GPU types in turn, so it isn't stuck
@@ -105,7 +108,8 @@ about $1–2 for all the Normal and Video models. To test LoRAs too, put Civitai
 To see how models handle a particular prompt, fill in **prompt** (and **size**, e.g.
 `1024x1024`, for quicker images; **negative** and **guidance** for the furry and 3D animation
 models) and tick **thumbnails**: a small copy of each image is printed
-in the run's log. The repository is public, so anyone can see that prompt and those copies.
+in the run's log. To compare wordings, put `||` between several prompts, and set **seeds** to
+make more than one image of each. The repository is public, so anyone can see that prompt and those copies.
 
 ## Changing things
 

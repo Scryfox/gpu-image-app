@@ -735,6 +735,7 @@ const MODAL_NORMAL_MODELS = [
  * tags, and take SDXL LoRAs. The general models with the "3D animation" style (styles.js) are
  * the other way to get this look: they follow long descriptions better.
  * The model pages give few settings, so these tags, negatives and CFG are ones that tested well.
+ * `drawsProfiles: false`: in 18 test images each, with six wordings, never a true side view.
  */
 const ANIMATION_NEGATIVE = 'worst quality, low quality, lowres, blurry, bad anatomy, bad hands, extra digits, deformed, signature, watermark, text';
 const MODAL_ANIMATION_MODELS = [
@@ -745,6 +746,7 @@ const MODAL_ANIMATION_MODELS = [
     // https://civitai.com/models/122606 by socalguitarist. Made for simple prompts.
     qualityTags: '3d animated movie still, stylized 3d character render, highly detailed',
     negative: `${ANIMATION_NEGATIVE}, flat 2d drawing`,
+    drawsProfiles: false,
   },
   {
     id: 'samaritan-3d-cartoon-v4',
@@ -754,6 +756,7 @@ const MODAL_ANIMATION_MODELS = [
     qualityTags: '3d cartoon, 3d animated movie still, highly detailed',
     negative: `${ANIMATION_NEGATIVE}, flat 2d drawing`,
     guidance: 6,
+    drawsProfiles: false,
   },
   {
     id: 'tunix-3d-pony-v1',
@@ -870,6 +873,8 @@ const ModalProvider = {
       fixedSteps: model.fixedSteps === true,
       loraFamily: model.loraFamily ?? null, // which LoRAs fit (see loras.js); null: none
       promptLeadIn: model.promptLeadIn ?? '', // general models in Furry mode: FURRY_LEAD_IN
+      drawsProfiles: model.drawsProfiles !== false,
+      name: model.shortName ?? model.label,
     };
   },
 

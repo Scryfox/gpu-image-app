@@ -165,6 +165,7 @@ const el = {
   useQualityTags: $('useQualityTags'),
   qualityTagsText: $('qualityTagsText'),
   leadInHint: $('leadInHint'),
+  profileHint: $('profileHint'),
   checkpointOnly: document.querySelectorAll('[data-checkpoint-only]'),
   generate: $('generateBtn'),
   providerLine: $('providerLine'),
@@ -480,11 +481,7 @@ function planJobs(provider, prompt, style = null) {
     const { width, height } = selectedSize(modelSettings);
     const defaultSteps = provider.defaultSteps(modelSettings);
     return {
-      // Quality tags (SDXL checkpoints) or the furry lead-in (general models in Furry mode)
-      // go first: that's where models weigh them most. The chosen style's text goes at the
-      // end, after the user's own description.
-      prompt: [addTags ? options.qualityTags : '', options.promptLeadIn, prompt, style?.text ?? '']
-        .filter(Boolean).join(', '),
+      prompt: fullPrompt(prompt, style, options, addTags),
       negativePrompt: typedNegative || options.negative,
       guidance: Number.isFinite(typedGuidance) ? typedGuidance : options.guidance,
       width,
@@ -508,6 +505,25 @@ function planJobs(provider, prompt, style = null) {
     label: null,
     job: jobFor(settings, Number.isFinite(seedInput) ? seedInput + i : randomSeed()),
   }));
+}
+
+/**
+ * The prompt a model gets: the user's words plus what the app adds.
+ * Quality tags (SDXL checkpoints) or the furry lead-in (general models in Furry mode) go first:
+ * that's where models weigh them most. The chosen style's text goes at the end. If the user
+ * asks for a profile, wording for that is added too (see profile-shot.js): tags for the
+ * checkpoints, or an opening sentence for the general models.
+ */
+function fullPrompt(prompt, style, options, addTags) {
+  const profile = profileWording(prompt, options);
+  const words = [
+    addTags ? options.qualityTags : '',
+    options.isCheckpoint ? profile : '',
+    options.promptLeadIn,
+    prompt,
+    style?.text ?? '',
+  ].filter(Boolean).join(', ');
+  return profile && !options.isCheckpoint ? `${profile}. ${words}` : words;
 }
 
 /** Asks the provider to stop every image still on its way (best effort). */
@@ -955,6 +971,7 @@ function readPromptForm() {
 /** Puts a saved prompt back into the form. The seed is cleared so each use makes a new image. */
 function fillPromptForm(entry) {
   el.prompt.value = entry.prompt;
+  showProfileHint();
   el.negative.value = entry.negativePrompt ?? '';
   el.steps.value = entry.steps ?? '';
   el.guidance.value = entry.guidance ?? '';
@@ -986,6 +1003,7 @@ function restoreStyle(styleId, styleName) {
 function reuseCurrent() {
   if (!currentItem) return;
   el.prompt.value = currentItem.prompt;
+  showProfileHint();
   el.seed.value = '';
   updateSeedLock();
   el.negative.value = currentItem.negativePrompt ?? '';
@@ -1127,7 +1145,8 @@ async function renderHistory() {
  *   fixedSteps: true for models whose number of steps can't be changed;
  *   hasSeed: false for models that take no seed (ChatGPT's image models, for one);
  *   loraFamily: which LoRAs it takes (see loras.js), or null for none;
- *   promptLeadIn: text put before the prompt (general models in Furry mode), or ''.
+ *   promptLeadIn: text put before the prompt (general models in Furry mode), or '';
+ *   drawsProfiles: false for models that ignore requests for a side view (then `name` is set).
  */
 function modelOptions(forSettings = settings) {
   const provider = PROVIDERS[forSettings.provider];
@@ -1139,6 +1158,7 @@ function modelOptions(forSettings = settings) {
     hasSeed: true,
     loraFamily: null,
     promptLeadIn: '',
+    drawsProfiles: true,
     ...provider.modelOptions?.(forSettings),
   };
 }
@@ -1354,11 +1374,33 @@ function updateProviderLine() {
     el.guidance.placeholder = "each model's own";
   }
   showLeadInHint();
+  showProfileHint();
   el.qualityTagsText.textContent = isModalCompareAll(settings)
     ? "Each model's own recommended quality tags."
     : options.qualityTags || 'This model has no quality tags set.';
   el.useQualityTags.disabled = !inUse.some(model => model.qualityTags);
   refreshLoras(); // the LoRAs box shows only for models that take LoRAs
+}
+
+/**
+ * When the prompt asks for a profile: says that side-view wording is added (profile-shot.js),
+ * or, for models that don't draw profiles whatever the wording, what to use instead.
+ */
+function showProfileHint() {
+  const inUse = optionsInUse();
+  el.profileHint.hidden = !inUse.some(model => profileWording(el.prompt.value, model));
+  if (el.profileHint.hidden) return;
+  const unable = inUse.filter(model => !model.drawsProfiles).map(model => model.name);
+  const added = 'Profile shot: extra side-view wording is added so the model follows it.';
+  if (!unable.length) {
+    el.profileHint.textContent = added;
+    return;
+  }
+  const names = unable.join(' and ');
+  el.profileHint.textContent = isModalCompareAll(settings)
+    ? `${added} ${names} will probably ignore it.`
+    : `${names} hardly ever draws a true profile, whatever the wording. For a 3D look in profile, `
+      + 'use TUNIX 3D Pony, or a general model with the "3D animation" style.';
 }
 
 /** Says what a general model in Furry mode adds to the prompt, so the result isn't a mystery. */
@@ -1563,6 +1605,7 @@ function bindEvents() {
   el.resetTemplate.addEventListener('click', () => { el.sRunpodTemplate.value = RUNPOD_DEFAULT_TEMPLATE; });
   el.clearHistory.addEventListener('click', clearAllHistory);
   el.modelSelect.addEventListener('change', switchModel);
+  el.prompt.addEventListener('input', showProfileHint);
   el.seed.addEventListener('input', updateSeedLock);
   el.randomSeed.addEventListener('click', () => { el.seed.value = ''; updateSeedLock(); });
   document.querySelectorAll('input[name="count"]').forEach(input => {
@@ -1605,6 +1648,7 @@ async function init() {
   updateProviderLine();
   showImageCount(settings.imageCount ?? 1);
   updateSeedLock(); // the browser may restore a typed seed after a reload
+  showProfileHint(); // likewise a typed prompt
   await History.open();
   historyOpened = true;
   await showModeHistory(); // the open mode's History, newest item on screen

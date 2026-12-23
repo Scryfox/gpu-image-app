@@ -131,15 +131,22 @@ of yours to get a **Delete this style** button. The chosen style is remembered, 
 saved prompts, shown under each image, and put back by **Reuse**. Your own styles live in
 this browser only.
 
-**Profile shots.** Models tend to turn characters towards the viewer, so a plain "in profile"
-often gives a three-quarter view. When your prompt asks for one ("in profile", "side view",
-"from side", "seen from the side"…), the app adds stronger wording in front of it and says so
-under the description: weighted tags for the furry and 3D animation models, a sentence for the
-general ones. Characters face left unless you write "facing right". Video prompts are sent as
-typed. In testing this gave side views on all the furry models, TUNIX 3D Pony, Qwen-Image,
-Z-Image and FLUX.2 klein, and more often than before on ERNIE-Image, which rewrites prompts itself.
-DynaVision XL and Samaritan 3D Cartoon don't draw profiles whatever the wording; the app says
-so and names models that do.
+**Profile and three-quarter views.** Models tend to turn characters towards the viewer, so a
+plain "in profile" often gives a three-quarter view, and a plain "three-quarter view" a front
+view. When your prompt asks for one of them, the app adds stronger wording in front of it and
+says so under the description: weighted tags for the furry and 3D animation models, a sentence
+for the general ones. Video prompts are sent as typed.
+
+- *Profile:* write "in profile", "side view", "from side", "seen from the side"… In testing this
+  gave side views on all the furry models, TUNIX 3D Pony, Qwen-Image, Z-Image and FLUX.2 klein,
+  and more often than before on ERNIE-Image, which rewrites prompts itself. DynaVision XL and
+  Samaritan 3D Cartoon don't draw profiles whatever the wording; the app says so and names
+  models that do.
+- *Three-quarter view:* write "three-quarter view", "three-quarters view", "3/4 view", "3/4
+  angle"… This works on all the image models. "Three-quarter shot" and "three-quarter length"
+  are left alone, as they usually mean the framing, and so is a three-quarter view from behind.
+- *Direction:* the general models turn characters to the left of the picture unless you write
+  "facing right"; the furry and 3D animation models choose for themselves.
 
 **LoRAs.** A LoRA is a small add-on file that teaches a model a style, a look or a concept.
 When the chosen model can use them, a **LoRAs** box appears under the Style menu:
@@ -304,7 +311,7 @@ and set a spending limit at the provider to be safe.
 | `saved-prompts.js` | Saved prompts: storage, the list, and backup export/import |
 | `styles.js` | The Style menu: built-in styles, your own styles, and the text they add |
 | `loras.js` | The LoRAs box: looking up Civitai links, your LoRA list, on/off and strength |
-| `profile-shot.js` | Notices when a prompt asks for a profile, and the wording added for each kind of model |
+| `camera-angle.js` | Notices when a prompt asks for a profile or three-quarter view, and the wording added for each kind of model |
 | `swipe.js` | The sideways swipe gesture used to page through images |
 | `sw.js` | Service worker: offline start and home-screen install (caches only the app's own files) |
 | `manifest.webmanifest`, `icon*.png`, `icon.svg` | Home-screen name and icons |

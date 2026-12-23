@@ -736,7 +736,9 @@ const MODAL_NORMAL_MODELS = [
  * the other way to get this look: they follow long descriptions better.
  * The model pages give few settings, so these tags, negatives and CFG are ones that tested well.
  * `drawsProfiles: false`: in 18 test images each, with six wordings, never a true side view.
+ * `threeQuarterTags`: what it took to turn these models' characters halfway (camera-angle.js).
  */
+const STIFF_THREE_QUARTER_TAGS = '(side view, from side, three-quarter view:1.3)';
 const ANIMATION_NEGATIVE = 'worst quality, low quality, lowres, blurry, bad anatomy, bad hands, extra digits, deformed, signature, watermark, text';
 const MODAL_ANIMATION_MODELS = [
   {
@@ -747,6 +749,7 @@ const MODAL_ANIMATION_MODELS = [
     qualityTags: '3d animated movie still, stylized 3d character render, highly detailed',
     negative: `${ANIMATION_NEGATIVE}, flat 2d drawing`,
     drawsProfiles: false,
+    threeQuarterTags: STIFF_THREE_QUARTER_TAGS,
   },
   {
     id: 'samaritan-3d-cartoon-v4',
@@ -757,6 +760,7 @@ const MODAL_ANIMATION_MODELS = [
     negative: `${ANIMATION_NEGATIVE}, flat 2d drawing`,
     guidance: 6,
     drawsProfiles: false,
+    threeQuarterTags: STIFF_THREE_QUARTER_TAGS,
   },
   {
     id: 'tunix-3d-pony-v1',
@@ -766,6 +770,7 @@ const MODAL_ANIMATION_MODELS = [
     qualityTags: 'score_9, score_8_up, score_7_up, 3d, blender \\(medium\\)',
     negative: `score_4, score_5, score_6, ${ANIMATION_NEGATIVE}`,
     guidance: 6,
+    threeQuarterTags: '(three-quarter view, body turned to the side, looking to the side, looking away, both eyes visible:1.4)',
   },
 ].map(model => ({ ...CHECKPOINT_DEFAULTS, mode: 'normal', group: '3D animation models', sizes: DEFAULT_SIZES, ...model }));
 
@@ -874,6 +879,7 @@ const ModalProvider = {
       loraFamily: model.loraFamily ?? null, // which LoRAs fit (see loras.js); null: none
       promptLeadIn: model.promptLeadIn ?? '', // general models in Furry mode: FURRY_LEAD_IN
       drawsProfiles: model.drawsProfiles !== false,
+      threeQuarterTags: model.threeQuarterTags ?? '',
       name: model.shortName ?? model.label,
     };
   },

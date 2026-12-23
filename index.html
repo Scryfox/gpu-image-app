@@ -347,8 +347,8 @@
 
     <label for="prompt" id="promptLabel">Describe the image</label>
     <textarea id="prompt" rows="3" placeholder="fox, anthro, explorer outfit, jungle ruins, sunbeams" enterkeyhint="go"></textarea>
-    <!-- Shown while the prompt asks for a profile (wording in profile-shot.js). -->
-    <p class="hint" id="profileHint" role="status" hidden></p>
+    <!-- Shown while the prompt asks for a profile or three-quarter view (camera-angle.js). -->
+    <p class="hint" id="angleHint" role="status" hidden></p>
 
     <!-- Generate sits right under the prompt; the options below are remembered between images. -->
     <!-- Shown whenever a seed is typed in, so a fixed seed is never hidden inside Advanced. -->
@@ -607,7 +607,7 @@
 <script src="saved-prompts.js"></script>
 <script src="styles.js"></script>
 <script src="loras.js"></script>
-<script src="profile-shot.js"></script>
+<script src="camera-angle.js"></script>
 <script src="swipe.js"></script>
 <script src="app.js"></script>
 </body>

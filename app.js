@@ -165,7 +165,7 @@ const el = {
   useQualityTags: $('useQualityTags'),
   qualityTagsText: $('qualityTagsText'),
   leadInHint: $('leadInHint'),
-  profileHint: $('profileHint'),
+  angleHint: $('angleHint'),
   checkpointOnly: document.querySelectorAll('[data-checkpoint-only]'),
   generate: $('generateBtn'),
   providerLine: $('providerLine'),
@@ -511,19 +511,19 @@ function planJobs(provider, prompt, style = null) {
  * The prompt a model gets: the user's words plus what the app adds.
  * Quality tags (SDXL checkpoints) or the furry lead-in (general models in Furry mode) go first:
  * that's where models weigh them most. The chosen style's text goes at the end. If the user
- * asks for a profile, wording for that is added too (see profile-shot.js): tags for the
- * checkpoints, or an opening sentence for the general models.
+ * asks for a profile or three-quarter view, wording for that is added too (see camera-angle.js):
+ * tags for the checkpoints, or an opening sentence for the general models.
  */
 function fullPrompt(prompt, style, options, addTags) {
-  const profile = profileWording(prompt, options);
+  const angle = angleWording(prompt, options);
   const words = [
     addTags ? options.qualityTags : '',
-    options.isCheckpoint ? profile : '',
+    options.isCheckpoint ? angle : '',
     options.promptLeadIn,
     prompt,
     style?.text ?? '',
   ].filter(Boolean).join(', ');
-  return profile && !options.isCheckpoint ? `${profile}. ${words}` : words;
+  return angle && !options.isCheckpoint ? `${angle}. ${words}` : words;
 }
 
 /** Asks the provider to stop every image still on its way (best effort). */
@@ -971,7 +971,7 @@ function readPromptForm() {
 /** Puts a saved prompt back into the form. The seed is cleared so each use makes a new image. */
 function fillPromptForm(entry) {
   el.prompt.value = entry.prompt;
-  showProfileHint();
+  showAngleHint();
   el.negative.value = entry.negativePrompt ?? '';
   el.steps.value = entry.steps ?? '';
   el.guidance.value = entry.guidance ?? '';
@@ -1003,7 +1003,7 @@ function restoreStyle(styleId, styleName) {
 function reuseCurrent() {
   if (!currentItem) return;
   el.prompt.value = currentItem.prompt;
-  showProfileHint();
+  showAngleHint();
   el.seed.value = '';
   updateSeedLock();
   el.negative.value = currentItem.negativePrompt ?? '';
@@ -1146,7 +1146,9 @@ async function renderHistory() {
  *   hasSeed: false for models that take no seed (ChatGPT's image models, for one);
  *   loraFamily: which LoRAs it takes (see loras.js), or null for none;
  *   promptLeadIn: text put before the prompt (general models in Furry mode), or '';
- *   drawsProfiles: false for models that ignore requests for a side view (then `name` is set).
+ *   drawsProfiles: false for models that ignore requests for a side view (then `name` is set);
+ *   threeQuarterTags: tags for a three-quarter view, for checkpoints that need their own, or ''
+ *     (see camera-angle.js).
  */
 function modelOptions(forSettings = settings) {
   const provider = PROVIDERS[forSettings.provider];
@@ -1159,6 +1161,7 @@ function modelOptions(forSettings = settings) {
     loraFamily: null,
     promptLeadIn: '',
     drawsProfiles: true,
+    threeQuarterTags: '',
     ...provider.modelOptions?.(forSettings),
   };
 }
@@ -1374,7 +1377,7 @@ function updateProviderLine() {
     el.guidance.placeholder = "each model's own";
   }
   showLeadInHint();
-  showProfileHint();
+  showAngleHint();
   el.qualityTagsText.textContent = isModalCompareAll(settings)
     ? "Each model's own recommended quality tags."
     : options.qualityTags || 'This model has no quality tags set.';
@@ -1383,21 +1386,24 @@ function updateProviderLine() {
 }
 
 /**
- * When the prompt asks for a profile: says that side-view wording is added (profile-shot.js),
- * or, for models that don't draw profiles whatever the wording, what to use instead.
+ * When the prompt asks for a profile or three-quarter view: says that wording for it is added
+ * (camera-angle.js), or, for a profile from models that never draw one, what to use instead.
  */
-function showProfileHint() {
+function showAngleHint() {
   const inUse = optionsInUse();
-  el.profileHint.hidden = !inUse.some(model => profileWording(el.prompt.value, model));
-  if (el.profileHint.hidden) return;
-  const unable = inUse.filter(model => !model.drawsProfiles).map(model => model.name);
-  const added = 'Profile shot: extra side-view wording is added so the model follows it.';
+  el.angleHint.hidden = !inUse.some(model => angleWording(el.prompt.value, model));
+  if (el.angleHint.hidden) return;
+  const angle = cameraAngleIn(el.prompt.value);
+  const unable = angle.id === 'profile'
+    ? inUse.filter(model => !model.drawsProfiles).map(model => model.name)
+    : [];
+  const added = `${angle.name}: extra wording is added so the model follows it.`;
   if (!unable.length) {
-    el.profileHint.textContent = added;
+    el.angleHint.textContent = added;
     return;
   }
   const names = unable.join(' and ');
-  el.profileHint.textContent = isModalCompareAll(settings)
+  el.angleHint.textContent = isModalCompareAll(settings)
     ? `${added} ${names} will probably ignore it.`
     : `${names} hardly ever draws a true profile, whatever the wording. For a 3D look in profile, `
       + 'use TUNIX 3D Pony, or a general model with the "3D animation" style.';
@@ -1605,7 +1611,7 @@ function bindEvents() {
   el.resetTemplate.addEventListener('click', () => { el.sRunpodTemplate.value = RUNPOD_DEFAULT_TEMPLATE; });
   el.clearHistory.addEventListener('click', clearAllHistory);
   el.modelSelect.addEventListener('change', switchModel);
-  el.prompt.addEventListener('input', showProfileHint);
+  el.prompt.addEventListener('input', showAngleHint);
   el.seed.addEventListener('input', updateSeedLock);
   el.randomSeed.addEventListener('click', () => { el.seed.value = ''; updateSeedLock(); });
   document.querySelectorAll('input[name="count"]').forEach(input => {
@@ -1648,7 +1654,7 @@ async function init() {
   updateProviderLine();
   showImageCount(settings.imageCount ?? 1);
   updateSeedLock(); // the browser may restore a typed seed after a reload
-  showProfileHint(); // likewise a typed prompt
+  showAngleHint(); // likewise a typed prompt
   await History.open();
   historyOpened = true;
   await showModeHistory(); // the open mode's History, newest item on screen

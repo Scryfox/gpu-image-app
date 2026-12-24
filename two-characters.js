@@ -122,15 +122,11 @@ function cleanCharacters(data) {
 const joinTags = parts => parts.filter(Boolean).join(', ');
 
 /**
- * True when one character is down low and the other isn't, so that one's head could be cut off.
- * Not when the user has chosen a framing, or a view from above: both heads fit in that anyway,
- * and a wide picture on top of it made the characters tiny.
+ * True when one character is down low and the other isn't, so that one's head could be cut off
+ * (from above too), and the user hasn't chosen a framing.
  */
 function needsWideFraming(scene, { left, right }) {
-  const everything = `${scene}, ${left}, ${right}`;
-  return LOW_POSE.test(left) !== LOW_POSE.test(right)
-    && !OWN_FRAMING.test(everything)
-    && !cameraAnglesIn(everything).some(({ id }) => id === 'from-above');
+  return LOW_POSE.test(left) !== LOW_POSE.test(right) && !OWN_FRAMING.test(`${scene}, ${left}, ${right}`);
 }
 
 /**

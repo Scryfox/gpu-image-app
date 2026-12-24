@@ -180,7 +180,6 @@ to know:
   picture wide so that both heads are in it, and says so under the description. Otherwise the
   models often cut off the standing one's head, and the low one then gets the expression meant
   for the other. Write "close-up", "upper body" or "wide shot" to choose the framing yourself.
-  Views from above don't need it, so there it's left out.
 - Square and Landscape give the two the most room.
 - "Talking to each other" tends to add speech bubbles; "looking at each other" doesn't.
 - The general models made furry get the same descriptions as sentences ("The character on the

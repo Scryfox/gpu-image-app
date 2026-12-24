@@ -37,7 +37,7 @@ on:
         default: ''
         required: false
       pair_settings:
-        description: 'Two characters: settings to try, e.g. "shared_weight=0.3,follow=2" (empty: the service defaults)'
+        description: 'Two characters: settings to try, e.g. "stacked=1,show=1" (empty: the service defaults)'
         default: ''
         required: false
       thumbnails:

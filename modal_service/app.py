@@ -632,8 +632,9 @@ class Generator:
                  characters: list | None = None, pair_settings: dict | None = None) -> dict:
         """
         One image. `characters` makes a picture of two: [left prompt, right prompt], each for its
-        own side, with `prompt` shared by both. `pair_settings` tries other values than the
-        defaults of two_characters(), e.g. {"shared_weight": 0.3, "follow": 2} (see there).
+        own side, with `prompt` shared by both. `pair_settings` are options of two_characters()
+        (see there): {"stacked": True} for [upper prompt, lower prompt] instead. For tests,
+        {"show": 1} adds a map of who owns what next to the image.
         """
         import sys
         from contextlib import nullcontext
@@ -657,10 +658,10 @@ class Generator:
         embeds = encode_prompts(self.pipe, prompt, negative_prompt)
         drawing = nullcontext()
         if characters:
-            left, right = (encode_prompts(self.pipe, text, "")["prompt_embeds"] for text in characters)
+            first, second = (encode_prompts(self.pipe, text, "")["prompt_embeds"] for text in characters)
             pair_settings = dict(pair_settings or {})
-            show_owners = pair_settings.pop("show", 0)  # for tests: adds a map of who owns what
-            drawing = two_characters(self.pipe, left, right, width, height, **pair_settings)
+            show_owners = pair_settings.pop("show", 0)
+            drawing = two_characters(self.pipe, first, second, width, height, **pair_settings)
 
         with drawing as owners:
             image = self.pipe(
@@ -673,7 +674,7 @@ class Generator:
                 callback_on_step_end=report_step,
             ).images[0]
         if characters and show_owners:
-            image = owners.picture(image)
+            image = owners.shown_beside(image)
 
         progress.pop(call_id, None)
         return {"image": jpeg_base64(image, quality=95), "seed": seed}
@@ -920,8 +921,10 @@ def api():
         seed: int = Field(default=0, ge=0, le=2**32 - 1)
         loras: list[LoraChoice] = Field(default_factory=list, max_length=MAX_LORAS)  # models that take LoRAs
         # Two characters in one picture (checkpoints only): the prompts of the left and the right
-        # half. `prompt` then holds what both share: the scene and the style.
+        # one, or if `stacked`, of the upper and the lower one (riding piggyback, say). `prompt`
+        # then holds what both share: the scene and the style.
         characters: list[CharacterPrompt] | None = Field(default=None, min_length=2, max_length=2)
+        stacked: bool = False
 
     def is_downloaded(model_id: str) -> bool:
         """Whether the model is in the volume. Re-reads the volume only when it seems missing."""
@@ -970,7 +973,8 @@ def api():
         if kind == "checkpoint":
             call = Generator(model_id=model_id).generate.spawn(
                 negative_prompt=request.negative_prompt, steps=request.steps, guidance=request.guidance,
-                loras=loras, characters=request.characters, **common)
+                loras=loras, characters=request.characters,
+                pair_settings={"stacked": request.stacked}, **common)
         elif kind == "image":
             worker = LargeImageGenerator if HUB_MODELS[model_id].large else ImageGenerator
             call = worker(model_id=model_id).generate.spawn(steps=request.steps, loras=loras, **common)
@@ -1040,8 +1044,8 @@ def smoke_test(models: str = "normal,video", out_dir: str = "smoke-test", loras:
     To compare wordings, put "||" between several prompts, and make each with several `seeds`:
     the outputs are then named "<model>.p<prompt number>.s<seed number>".
     For two characters (checkpoints only), write "shared ## left ## right" as the prompt;
-    `pair_settings` tries other settings than the service's own, e.g. "shared_weight=0.3,follow=2"
-    (see two_characters.py).
+    `pair_settings` tries other settings than the service's own, e.g. "stacked=1,border=0.5", and
+    "show=1" adds a map of who owns what (see two_characters.py).
     """
     prompts = [text.strip() for text in prompt.split("||") if text.strip()] or [SMOKE_PROMPT]
     variants = [(p, s) for p in range(len(prompts)) for s in range(max(1, seeds))]

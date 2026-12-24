@@ -17,7 +17,7 @@ on:
         default: ''
         required: false
       prompt:
-        description: 'Optional test prompt instead of the fixed one ("||" between several to compare). Public: anyone can see what you type here.'
+        description: 'Optional test prompt instead of the fixed one ("||" between several to compare; "shared ## left ## right" for two characters). Public: anyone can see what you type here.'
         default: ''
         required: false
       negative:
@@ -34,6 +34,10 @@ on:
         required: false
       size:
         description: 'Optional image size instead of the usual test size, e.g. 1024x1024'
+        default: ''
+        required: false
+      shared_weight:
+        description: 'Two characters: weight of the shared prompt, 0 to 1 (empty: the service default)'
         default: ''
         required: false
       thumbnails:
@@ -70,11 +74,12 @@ jobs:
           GUIDANCE: ${{ inputs.guidance }}
           SEEDS: ${{ inputs.seeds }}
           SIZE: ${{ inputs.size }}
+          SHARED_WEIGHT: ${{ inputs.shared_weight }}
           THUMBNAILS: ${{ inputs.thumbnails }}
         run: |
           thumbnails=$([ "$THUMBNAILS" = "true" ] && echo --thumbnails || echo --no-thumbnails)
           modal run modal_service/app.py::smoke_test --models "$MODELS" --loras "$LORAS" \
-            --prompt "$PROMPT" --negative "$NEGATIVE" --guidance "$GUIDANCE" --seeds "$SEEDS" --size "$SIZE" $thumbnails --out-dir smoke-test 2>&1 | tee test.log
+            --prompt "$PROMPT" --negative "$NEGATIVE" --guidance "$GUIDANCE" --seeds "$SEEDS" --size "$SIZE" $thumbnails ${SHARED_WEIGHT:+--shared-weight "$SHARED_WEIGHT"} --out-dir smoke-test 2>&1 | tee test.log
           status=${PIPESTATUS[0]}
           {
             echo "## Results (time includes starting the GPU and loading the model)"

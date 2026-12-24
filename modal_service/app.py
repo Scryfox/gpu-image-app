@@ -45,6 +45,7 @@ import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Annotated
 
 import modal
 
@@ -219,6 +220,7 @@ gpu_image = (
     )
     # Long prompts and (word:1.2) weights; see prompt_encoding.py.
     .add_local_file(Path(__file__).parent / "prompt_encoding.py", "/root/prompt_encoding.py")
+    .add_local_file(Path(__file__).parent / "two_characters.py", "/root/two_characters.py")
 )
 
 # Normal and Video workers: the same libraries plus what the newer models need.
@@ -626,15 +628,23 @@ class Generator:
 
     @modal.method()
     def generate(self, prompt: str, negative_prompt: str, width: int, height: int,
-                 steps: int, guidance: float, seed: int, loras: list | None = None) -> dict:
+                 steps: int, guidance: float, seed: int, loras: list | None = None,
+                 characters: list | None = None, shared_weight: float | None = None) -> dict:
+        """
+        One image. `characters` makes a picture of two: [left prompt, right prompt], each for its
+        own half, with `prompt` shared by both (see two_characters.py; `shared_weight` is for
+        trying other values than its default).
+        """
         import sys
+        from contextlib import nullcontext
 
         import torch
 
-        # prompt_encoding.py is added to the container at /root (see gpu_image above).
+        # These two files are added to the container at /root (see gpu_image above).
         if "/root" not in sys.path:
             sys.path.insert(0, "/root")
         from prompt_encoding import encode_prompts
+        from two_characters import SHARED_WEIGHT, two_characters
 
         call_id = modal.current_function_call_id()
         # Before encoding the prompt: a LoRA can change the text encoders too.
@@ -645,16 +655,22 @@ class Generator:
         # penultimate layer: the same as Civitai's "clip skip 2" (diffusers' clip_skip must stay
         # unset for that; clip_skip=1 would skip one layer more).
         embeds = encode_prompts(self.pipe, prompt, negative_prompt)
+        drawing = nullcontext()
+        if characters:
+            left, right = (encode_prompts(self.pipe, text, "")["prompt_embeds"] for text in characters)
+            drawing = two_characters(self.pipe, left, right, width, height,
+                                     SHARED_WEIGHT if shared_weight is None else shared_weight)
 
-        image = self.pipe(
-            **embeds,
-            width=width,
-            height=height,
-            num_inference_steps=steps,
-            guidance_scale=guidance,
-            generator=torch.Generator("cuda").manual_seed(seed),
-            callback_on_step_end=report_step,
-        ).images[0]
+        with drawing:
+            image = self.pipe(
+                **embeds,
+                width=width,
+                height=height,
+                num_inference_steps=steps,
+                guidance_scale=guidance,
+                generator=torch.Generator("cuda").manual_seed(seed),
+                callback_on_step_end=report_step,
+            ).images[0]
 
         progress.pop(call_id, None)
         return {"image": jpeg_base64(image, quality=95), "seed": seed}
@@ -888,6 +904,8 @@ def api():
         version_id: int = Field(ge=1, le=10**10)          # Civitai model version id
         strength: float = Field(default=1.0, ge=-2, le=3)
 
+    CharacterPrompt = Annotated[str, Field(min_length=1, max_length=4000)]
+
     class GenerateRequest(BaseModel):
         prompt: str = Field(min_length=1, max_length=4000)
         negative_prompt: str = Field(default="", max_length=4000)  # checkpoints only
@@ -898,6 +916,9 @@ def api():
         guidance: float = Field(default=5.5, ge=0, le=20)  # checkpoints only
         seed: int = Field(default=0, ge=0, le=2**32 - 1)
         loras: list[LoraChoice] = Field(default_factory=list, max_length=MAX_LORAS)  # models that take LoRAs
+        # Two characters in one picture (checkpoints only): the prompts of the left and the right
+        # half. `prompt` then holds what both share: the scene and the style.
+        characters: list[CharacterPrompt] | None = Field(default=None, min_length=2, max_length=2)
 
     def is_downloaded(model_id: str) -> bool:
         """Whether the model is in the volume. Re-reads the volume only when it seems missing."""
@@ -937,6 +958,8 @@ def api():
         kind = worker_kind(model_id)
         if request.loras and not lora_family_for(model_id):
             raise HTTPException(status_code=400, detail=f"'{model_id}' doesn't take LoRAs.")
+        if request.characters and kind != "checkpoint":
+            raise HTTPException(status_code=400, detail=f"'{model_id}' takes both characters in the prompt itself.")
         # The same LoRA twice would be loaded once anyway: keep the first.
         loras = list({lora.version_id: lora.model_dump() for lora in reversed(request.loras)}.values())[::-1]
 
@@ -944,7 +967,7 @@ def api():
         if kind == "checkpoint":
             call = Generator(model_id=model_id).generate.spawn(
                 negative_prompt=request.negative_prompt, steps=request.steps, guidance=request.guidance,
-                loras=loras, **common)
+                loras=loras, characters=request.characters, **common)
         elif kind == "image":
             worker = LargeImageGenerator if HUB_MODELS[model_id].large else ImageGenerator
             call = worker(model_id=model_id).generate.spawn(steps=request.steps, loras=loras, **common)
@@ -1001,7 +1024,7 @@ SMOKE_SEED = 1234
 @app.local_entrypoint()
 def smoke_test(models: str = "normal,video", out_dir: str = "smoke-test", loras: str = "",
                prompt: str = "", negative: str = "", guidance: float = 5.5, size: str = "",
-               thumbnails: bool = False, seeds: int = 1):
+               thumbnails: bool = False, seeds: int = 1, shared_weight: str = ""):
     """
     Makes one test output per model on the deployed service and saves it to `out_dir`, printing
     how long each took (the first call after a deploy includes loading the model).
@@ -1013,6 +1036,8 @@ def smoke_test(models: str = "normal,video", out_dir: str = "smoke-test", loras:
     for checking results where the attached files can't be opened; it needs Pillow.
     To compare wordings, put "||" between several prompts, and make each with several `seeds`:
     the outputs are then named "<model>.p<prompt number>.s<seed number>".
+    For two characters (checkpoints only), write "shared ## left ## right" as the prompt;
+    `shared_weight` tries another balance than the service's own (see two_characters.py).
     """
     prompts = [text.strip() for text in prompt.split("||") if text.strip()] or [SMOKE_PROMPT]
     variants = [(p, s) for p in range(len(prompts)) for s in range(max(1, seeds))]
@@ -1041,10 +1066,15 @@ def smoke_test(models: str = "normal,video", out_dir: str = "smoke-test", loras:
         worker = modal.Cls.from_name(APP_NAME, worker_name(model_id))(model_id=model_id)
         for prompt_index, seed_index in variants:
             name = model_id if len(variants) == 1 else f"{model_id}.p{prompt_index + 1}.s{seed_index + 1}"
+            shared, *characters = (part.strip() for part in prompts[prompt_index].split("##"))
+            if characters:
+                extra |= {"characters": characters, "shared_weight": float(shared_weight) if shared_weight else None}
+            else:
+                extra.pop("characters", None)
             started = time.monotonic()
             try:
                 output = worker.generate.remote(
-                    prompt=prompts[prompt_index], width=width, height=height, seed=SMOKE_SEED + seed_index, **extra)
+                    prompt=shared, width=width, height=height, seed=SMOKE_SEED + seed_index, **extra)
             except Exception as error:
                 failures += 1
                 print(f"{name}: FAILED after {time.monotonic() - started:.0f} s: {type(error).__name__}: {error}")

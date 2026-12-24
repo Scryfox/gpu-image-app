@@ -656,7 +656,7 @@ async function makeHistoryItem(provider, record, entry, report, signal, { timedF
     negativePrompt: display.negativePrompt,
     guidance: display.guidance,
     style: display.style ?? null,    // { id, name, text } of the Style used, if any
-    characters: display.characters ?? null, // { left, right }: `prompt` is then the scene they share
+    characters: display.characters ?? null, // { left, right, stacked? }: `prompt` is then the scene they share
     loras: job.loras ?? [],          // the LoRAs used (see loras.js); items from before LoRAs: none
     seed: result.noSeed ? null : result.seed ?? job.seed, // null: the model has no seeds
     seconds: timedFrom == null ? null : Math.round((Date.now() - timedFrom) / 1000),
@@ -1429,19 +1429,23 @@ function updateProviderLine() {
   refreshLoras(); // the LoRAs box shows only for models that take LoRAs
 }
 
-/** Says under the prompt what the app adds to it for camera angles and for framing two characters. */
+/**
+ * Says under the prompt what the app adds to it for camera angles and for framing two characters,
+ * and in the two characters' box whether their pose needs the other placement.
+ */
 function showAngleHint() {
   const hints = [angleHintText(), framingHintText()].filter(Boolean);
   el.angleHint.hidden = hints.length === 0;
   el.angleHint.textContent = hints.join(' ');
+  showPlacementHint(el.prompt.value);
 }
 
-/** With two characters of different heights (one kneeling, say): how the picture is framed. */
+/** With two heads at very different heights (one is kneeling, say): how the picture is framed. */
 function framingHintText() {
   const characters = charactersInUse();
   if (!characters || !optionsInUse().some(model => model.isCheckpoint)) return '';
   if (!needsWideFraming(el.prompt.value, characters)) return '';
-  return 'One character is lower than the other, so the picture shows both from head to feet. '
+  return 'One head is probably lower than the other, so the picture shows both from head to feet. '
     + 'To choose yourself, write "close-up" or "upper body" in the scene.';
 }
 

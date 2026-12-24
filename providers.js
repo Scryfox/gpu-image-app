@@ -933,7 +933,10 @@ const ModalProvider = {
         ? (job.negativePrompt ?? '')
         : [job.negativePrompt, SAFE_NEGATIVE].filter(Boolean).join(', ');
       body.guidance = job.guidance ?? model.guidance;
-      if (job.characters) body.characters = job.characters; // [left, right] prompts (two-characters.js)
+      if (job.characters) {
+        body.characters = job.characters; // [left, right] or [upper, lower] prompts (two-characters.js)
+        body.stacked = job.stacked === true;
+      }
     }
     if (job.loras?.length) {
       // The service downloads LoRAs from Civitai, which some authors don't allow.

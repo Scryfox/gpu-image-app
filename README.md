@@ -165,26 +165,32 @@ in tests the fox wore the wolf's scarf and jacket in nearly every image. In Furr
 **Two characters** under the prompt to give each one a box of their own:
 
 - the main box is the scene they share and what they do together ("giving a flower, garden, sunset");
-- **Left character** and **Right character** hold each one's looks *and pose* ("male wolf, red
-  scarf, kneeling"; "female fox, blue dress, standing, hands on cheeks").
+- **Placement** is "Side by side", or "One above the other" for poses such as riding piggyback,
+  sitting on shoulders or pinning someone down;
+- **Left character** and **Right character** (or **Upper** and **Lower**) hold each one's looks
+  *and pose* ("male wolf, red scarf, kneeling"; "female fox, blue dress, standing, hands on cheeks").
 
-On Modal, the furry models then draw each side of the picture from its own description. Very
-different poses work well (kneeling and standing, playing guitar and dancing, lying down and
+On Modal, the furry models then draw each part of the picture from its own description, and the
+border between the two follows their bodies. Very different poses work well (kneeling and standing, playing guitar and dancing, lying down and
 bending over), also from below, from above or tilted: put the camera angle in the main box. Things
 to know:
 
-- When a leg or arm reaches far across the middle, as in a carry or a kick, it can still get the
-  other character's colors, or the wrong one does the kicking. Make a few images, try Square for
-  carries, or swap left and right.
-- When one is kneeling, sitting, crouching or lying down and the other isn't, the app frames the
+- Keep looks and clothes out of the main box: both characters read it.
+- Choose "One above the other" when one is on top; the app suggests it for such poses. Side by
+  side, each one's half then covers both bodies, and they swap clothes, fur or faces. Portrait
+  suits it best.
+- Where two bodies touch, a sleeve, trouser leg or arm can still get the other one's color. Make a
+  few images, or swap left and right.
+- A LoRA works on the whole picture, so one for a particular character changes both.
+- When one is kneeling, sitting, crouching or lying down and the other isn't, or one pats the
+  other's head, the app frames the
   picture wide so that both heads are in it, and says so under the description. Otherwise the
   models often cut off the standing one's head, and the low one then gets the expression meant
   for the other. Write "close-up", "upper body" or "wide shot" to choose the framing yourself.
-- Square and Landscape give the two the most room.
+- Side by side, Square and Landscape give the two the most room.
 - "Talking to each other" tends to add speech bubbles; "looking at each other" doesn't.
 - The general models made furry get the same descriptions as sentences ("The character on the
-  left: …"), so
-  both **Every model** choices work. Civitai can't draw the sides separately, so there the two can
+  left: …"), so both **Every model** choices work. Civitai can't draw the sides separately, so there the two can
   still share clothes or colors.
 - The characters are saved with saved prompts and put back by **Reuse**.
 

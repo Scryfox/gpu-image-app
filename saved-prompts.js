@@ -6,7 +6,7 @@
  *   { id, name, prompt, negativePrompt, width, height, steps, guidance, styleId?, loras?, characters?, savedAt }
  * styleId is the Style menu's choice ('' = none); prompts saved before styles existed have none.
  * loras are the LoRAs that were on (see loras.js); prompts saved before LoRAs existed have none.
- * characters is { left, right } for a picture of two (see two-characters.js); others have none.
+ * characters is { left, right, stacked? } for a picture of two (see two-characters.js); others have none.
  * The seed isn't kept, so each use makes a new image.
  *
  * app.js connects this to the form by calling initSavedPrompts({ readForm, fillForm }).

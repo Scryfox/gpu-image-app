@@ -629,11 +629,11 @@ class Generator:
     @modal.method()
     def generate(self, prompt: str, negative_prompt: str, width: int, height: int,
                  steps: int, guidance: float, seed: int, loras: list | None = None,
-                 characters: list | None = None, shared_weight: float | None = None) -> dict:
+                 characters: list | None = None, pair_settings: dict | None = None) -> dict:
         """
         One image. `characters` makes a picture of two: [left prompt, right prompt], each for its
-        own half, with `prompt` shared by both (see two_characters.py; `shared_weight` is for
-        trying other values than its default).
+        own side, with `prompt` shared by both. `pair_settings` tries other values than the
+        defaults of two_characters(), e.g. {"shared_weight": 0.3, "follow": 2} (see there).
         """
         import sys
         from contextlib import nullcontext
@@ -644,7 +644,7 @@ class Generator:
         if "/root" not in sys.path:
             sys.path.insert(0, "/root")
         from prompt_encoding import encode_prompts
-        from two_characters import SHARED_WEIGHT, two_characters
+        from two_characters import two_characters
 
         call_id = modal.current_function_call_id()
         # Before encoding the prompt: a LoRA can change the text encoders too.
@@ -658,8 +658,7 @@ class Generator:
         drawing = nullcontext()
         if characters:
             left, right = (encode_prompts(self.pipe, text, "")["prompt_embeds"] for text in characters)
-            drawing = two_characters(self.pipe, left, right, width, height,
-                                     SHARED_WEIGHT if shared_weight is None else shared_weight)
+            drawing = two_characters(self.pipe, left, right, width, height, **(pair_settings or {}))
 
         with drawing:
             image = self.pipe(
@@ -1024,7 +1023,7 @@ SMOKE_SEED = 1234
 @app.local_entrypoint()
 def smoke_test(models: str = "normal,video", out_dir: str = "smoke-test", loras: str = "",
                prompt: str = "", negative: str = "", guidance: float = 5.5, size: str = "",
-               thumbnails: bool = False, seeds: int = 1, shared_weight: str = ""):
+               thumbnails: bool = False, seeds: int = 1, pair_settings: str = ""):
     """
     Makes one test output per model on the deployed service and saves it to `out_dir`, printing
     how long each took (the first call after a deploy includes loading the model).
@@ -1037,7 +1036,8 @@ def smoke_test(models: str = "normal,video", out_dir: str = "smoke-test", loras:
     To compare wordings, put "||" between several prompts, and make each with several `seeds`:
     the outputs are then named "<model>.p<prompt number>.s<seed number>".
     For two characters (checkpoints only), write "shared ## left ## right" as the prompt;
-    `shared_weight` tries another balance than the service's own (see two_characters.py).
+    `pair_settings` tries other settings than the service's own, e.g. "shared_weight=0.3,follow=2"
+    (see two_characters.py).
     """
     prompts = [text.strip() for text in prompt.split("||") if text.strip()] or [SMOKE_PROMPT]
     variants = [(p, s) for p in range(len(prompts)) for s in range(max(1, seeds))]
@@ -1049,6 +1049,8 @@ def smoke_test(models: str = "normal,video", out_dir: str = "smoke-test", loras:
         print(f"LoRA {version_id}: {info.get('baseModel')} -> {family or 'no model here takes it'}")
         loras_by_family.setdefault(family, []).append(
             {"version_id": int(version_id), "strength": float(strength or 1.0)})
+    pair_options = {name.strip(): float(value) for name, value in
+                    (item.split("=") for item in pair_settings.split(",") if item.strip())}
     Path(out_dir).mkdir(exist_ok=True)
     failures = 0
     for model_id in resolve_models(models):
@@ -1068,9 +1070,9 @@ def smoke_test(models: str = "normal,video", out_dir: str = "smoke-test", loras:
             name = model_id if len(variants) == 1 else f"{model_id}.p{prompt_index + 1}.s{seed_index + 1}"
             shared, *characters = (part.strip() for part in prompts[prompt_index].split("##"))
             if characters:
-                extra |= {"characters": characters, "shared_weight": float(shared_weight) if shared_weight else None}
+                extra |= {"characters": characters, "pair_settings": pair_options}
             else:
-                extra.pop("characters", None)
+                extra = {key: value for key, value in extra.items() if key not in ("characters", "pair_settings")}
             started = time.monotonic()
             try:
                 output = worker.generate.remote(

@@ -58,14 +58,16 @@ def grid_of(tokens: int, width: int, height: int) -> tuple[int, int]:
     raise ValueError(f"No grid of {tokens} spots in a {width}x{height} picture.")
 
 
-def second_share(rows: int, columns: int, fade_width: float = FADE_WIDTH, stacked: bool = False) -> torch.Tensor:
+def second_share(rows: int, columns: int, fade_width: float = FADE_WIDTH, stacked: bool = False,
+                 border: float = 0.5) -> torch.Tensor:
     """
     For each spot, row by row: 0 where the first character starts out, 1 for the second, fading in
-    the strip between them. The first is on the left, or on top if `stacked`.
+    the strip between them, which is centred at `border` (0.5 = the middle of the picture). The
+    first is on the left, or on top if `stacked`.
     """
     length = rows if stacked else columns
     centres = (torch.arange(length) + 0.5) / length
-    share = ((centres - 0.5) / fade_width + 0.5).clamp(0, 1)
+    share = ((centres - border) / fade_width + 0.5).clamp(0, 1)
     return share.repeat_interleave(columns) if stacked else share.repeat(rows)
 
 
@@ -80,12 +82,13 @@ class OwnerMap:
     """
 
     def __init__(self, width: int, height: int, fade_width: float, follow: float,
-                 stacked: bool = False, spread: float = 0.0):
+                 stacked: bool = False, border: float = 0.5, spread: float = 0.0):
         self.width = width
         self.height = height
         self.fade_width = fade_width
         self.follow = follow
         self.stacked = stacked
+        self.border = border
         self.spread = spread
         self.step = -1  # counts the runs of the image model, from 0
         self._halves: dict[int, torch.Tensor] = {}  # second_share() per grid size
@@ -95,7 +98,8 @@ class OwnerMap:
     def halves(self, tokens: int, like: torch.Tensor) -> torch.Tensor:
         if tokens not in self._halves:
             grid = grid_of(tokens, self.width, self.height)
-            self._halves[tokens] = second_share(*grid, self.fade_width, self.stacked).to(like.device, torch.float32)
+            self._halves[tokens] = second_share(
+                *grid, self.fade_width, self.stacked, self.border).to(like.device, torch.float32)
         return self._halves[tokens]
 
     def share(self, tokens: int, like: torch.Tensor) -> torch.Tensor:
@@ -200,7 +204,7 @@ class PairSelfAttention:
 @contextmanager
 def two_characters(pipe, left_embeds, right_embeds, width: int, height: int,
                    shared_weight: float = SHARED_WEIGHT, fade_width: float = FADE_WIDTH, follow: float = FOLLOW,
-                   stacked: bool = False, spread: float = 0.0, contrast: float = 0.0,
+                   stacked: bool = False, border: float = 0.5, spread: float = 0.0, contrast: float = 0.0,
                    apart: float = 0.0, apart_steps: int = 12):
     """
     While this is active, `pipe` draws two separate characters. Always switched off after.
@@ -208,12 +212,13 @@ def two_characters(pipe, left_embeds, right_embeds, width: int, height: int,
     Being compared, off by default:
       stacked       the first character starts in the top half and the second below, for poses
                     with one above the other (otherwise left and right)
+      border        where the two parts meet: 0.33 gives the first character a third of the picture
       spread        0 to 1: how much the border follows itself from step to step rather than the halves
       contrast      pushes each character away from the other's prompt, e.g. 0.3
       apart         how much less the two see of each other in self-attention, e.g. 4, for the
                     first `apart_steps` steps
     """
-    owners = OwnerMap(width, height, fade_width, follow, bool(stacked), spread)
+    owners = OwnerMap(width, height, fade_width, follow, bool(stacked), border, spread)
     for_characters = CharacterAttention(left_embeds, right_embeds, owners, shared_weight, contrast)
 
     def processor_for(name: str, processor):

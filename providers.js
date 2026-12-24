@@ -787,7 +787,7 @@ const FURRY_LOOK = "an animal head with a snout, the animal's fur, scales or fea
 const FURRY_LEAD_IN = 'furry art, anthro, a bipedal anthropomorphic animal character with a human-like body shape, '
   + FURRY_LOOK;
 /** The same for a picture of two (two-characters.js). */
-const FURRY_LEAD_IN_FOR_TWO = 'furry art, anthro, two separate characters, each a bipedal anthropomorphic animal '
+const FURRY_LEAD_IN_FOR_TWO = 'furry art, anthro, two characters together in one scene, each a bipedal anthropomorphic animal '
   + `with a human-like body shape, ${FURRY_LOOK}`;
 /** Their order in the menu: most reliably anthro first. Z-Image Turbo is last: with a bare
  *  prompt ("wolf, female, red scarf") it drew a four-legged wolf; with clothes or a pose, fine. */

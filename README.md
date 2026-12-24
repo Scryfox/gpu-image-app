@@ -176,9 +176,15 @@ to know:
 - When a leg or arm reaches far across the middle, as in a carry or a kick, it can still get the
   other character's colors, or the wrong one does the kicking. Make a few images, try Square for
   carries, or swap left and right.
+- When one is kneeling, sitting, crouching or lying down and the other isn't, the app frames the
+  picture wide so that both heads are in it, and says so under the description. Otherwise the
+  models often cut off the standing one's head, and the low one then gets the expression meant
+  for the other. Write "close-up", "upper body" or "wide shot" to choose the framing yourself.
+  Views from above don't need it, so there it's left out.
 - Square and Landscape give the two the most room.
 - "Talking to each other" tends to add speech bubbles; "looking at each other" doesn't.
-- The general models made furry get the same descriptions as sentences ("On the left: …"), so
+- The general models made furry get the same descriptions as sentences ("The character on the
+  left: …"), so
   both **Every model** choices work. Civitai can't draw the sides separately, so there the two can
   still share clothes or colors.
 - The characters are saved with saved prompts and put back by **Reuse**.

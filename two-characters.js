@@ -19,6 +19,7 @@
  *   charactersInUse()                        // { left, right }, or null for an ordinary picture
  *   fillCharacters(characters)               // put them in the form (null: turn the option off)
  *   cleanCharacters(data)                    // checked { left, right }, or null
+ *   needsWideFraming(scene, characters)      // one is down low: frame the picture wide for both
  *   twoCharacterPrompt({ … })                // the prompt(s) to send
  *   describeScene(scene, characters)         // one line for an image's caption
  */
@@ -34,6 +35,23 @@ const DUO_TAG = 'duo';
  * added a third character (FurryToonMix).
  */
 const CROWDING_ANGLES = ['from-below', 'tilted'];
+
+/** Poses that put a character's head well below that of someone standing. */
+const LOW_POSE = new RegExp('\\b(?:kneel(?:s|ing)?|knelt|on (?:one|both|his|her|their|its) knees?'
+  + '|squat(?:s|ting)?|crouch(?:es|ed|ing)?|sit(?:s|ting)|seated|lying|laying|lies|reclin(?:es|ing)'
+  + '|crawl(?:s|ing)?|on all fours|on (?:the|his|her|their) (?:ground|floor|back|stomach|belly))\\b', 'i');
+/** Words with which the user chooses the framing themselves. */
+const OWN_FRAMING = new RegExp('\\b(?:close[- ]?ups?|portrait|head ?shot|bust|upper body|waist[- ]up|half[- ]length'
+  + '|(?:full|half)[- ]body|(?:wide|long|medium|cowboy) shot|(?:head|face)s? (?:out of|not in) (?:frame|view)'
+  + '|faceless|headless)\\b', 'i');
+/**
+ * Keeps both heads in the picture when one character is low and the other isn't. Without it, the
+ * furry models framed the low one and cut off the other's head in 4 to 6 of 12 test images, and
+ * the low one then got the other's face and expression. "full body" alone still lost heads, and
+ * negative words such as "head out of frame" hardly helped. It goes with DUO_TAG on each side:
+ * in a wide picture, one character was sometimes missing without it.
+ */
+const WIDE_FRAMING_TAGS = '(full body, wide shot:1.1)';
 
 const characterEl = {};
 let onCharactersChange = () => {};
@@ -104,6 +122,18 @@ function cleanCharacters(data) {
 const joinTags = parts => parts.filter(Boolean).join(', ');
 
 /**
+ * True when one character is down low and the other isn't, so that one's head could be cut off.
+ * Not when the user has chosen a framing, or a view from above: both heads fit in that anyway,
+ * and a wide picture on top of it made the characters tiny.
+ */
+function needsWideFraming(scene, { left, right }) {
+  const everything = `${scene}, ${left}, ${right}`;
+  return LOW_POSE.test(left) !== LOW_POSE.test(right)
+    && !OWN_FRAMING.test(everything)
+    && !cameraAnglesIn(everything).some(({ id }) => id === 'from-above');
+}
+
+/**
  * The prompt for a picture of two, for the model with these modelOptions():
  *   { prompt, characters }: `characters` is [left prompt, right prompt] for models that draw
  *   each half from its own prompt, and undefined for the others.
@@ -113,28 +143,41 @@ const joinTags = parts => parts.filter(Boolean).join(', ');
  */
 function twoCharacterPrompt({ scene, characters, qualityTags, styleText, options }) {
   const { left, right } = characters;
+  const framing = needsWideFraming(scene, characters) ? WIDE_FRAMING_TAGS : '';
 
   if (options.splitsPicture) {
     // Each half gets a full prompt of its own, scene and style included: with only the
     // character's description, test images were cropped closer and lost some of the scene.
-    const crowded = cameraAnglesIn(`${scene}, ${left}, ${right}`).some(({ id }) => CROWDING_ANGLES.includes(id));
+    const mayLoseOne = framing
+      || cameraAnglesIn(`${scene}, ${left}, ${right}`).some(({ id }) => CROWDING_ANGLES.includes(id));
     const half = text => joinTags([
-      qualityTags, crowded ? DUO_TAG : '', angleWording(`${scene}, ${text}`, options), text, scene, styleText,
+      qualityTags, mayLoseOne ? DUO_TAG : '', framing, angleWording(`${scene}, ${text}`, options), text, scene, styleText,
     ]);
-    return { prompt: joinTags([qualityTags, DUO_TAG, scene, styleText]), characters: [half(left), half(right)] };
+    return {
+      prompt: joinTags([qualityTags, framing, DUO_TAG, scene, styleText]),
+      characters: [half(left), half(right)],
+    };
   }
 
   const angle = angleWording(scene, options, { pair: true });
   if (options.isCheckpoint) {
     // BREAK starts a new part of the prompt, which at least avoids an extra character.
-    const shared = joinTags([qualityTags, DUO_TAG, angle, scene, styleText]);
+    const shared = joinTags([qualityTags, framing, DUO_TAG, angle, scene, styleText]);
     return { prompt: `${shared} BREAK ${left} BREAK ${right}` };
   }
 
-  // General models follow plain sentences.
-  const opening = options.promptLeadInForTwo ? `${options.promptLeadInForTwo}. ` : 'Two separate characters. ';
+  // General models follow plain sentences. "Together in one scene", and the scene before the
+  // characters: with "On the left: … On the right: …" and the scene last, Qwen-Image often drew
+  // two panels with a line between them.
   return {
-    prompt: `${angle ? `${angle}. ` : ''}${opening}On the left: ${left}. On the right: ${right}. ${joinTags([scene, styleText])}`,
+    prompt: [
+      angle,
+      options.promptLeadInForTwo || 'Two characters together in one scene',
+      scene,
+      `The character on the left: ${left}`,
+      `The character on the right: ${right}`,
+      styleText,
+    ].filter(Boolean).join('. '),
   };
 }
 

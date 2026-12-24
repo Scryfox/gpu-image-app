@@ -5,7 +5,7 @@
  */
 'use strict';
 
-const CACHE_NAME = 'gpu-image-v34';
+const CACHE_NAME = 'gpu-image-v35';
 const APP_FILES = [
   './',
   './index.html',

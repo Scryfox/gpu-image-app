@@ -1429,18 +1429,33 @@ function updateProviderLine() {
   refreshLoras(); // the LoRAs box shows only for models that take LoRAs
 }
 
+/** Says under the prompt what the app adds to it for camera angles and for framing two characters. */
+function showAngleHint() {
+  const hints = [angleHintText(), framingHintText()].filter(Boolean);
+  el.angleHint.hidden = hints.length === 0;
+  el.angleHint.textContent = hints.join(' ');
+}
+
+/** With two characters of different heights (one kneeling, say): how the picture is framed. */
+function framingHintText() {
+  const characters = charactersInUse();
+  if (!characters || !optionsInUse().some(model => model.isCheckpoint)) return '';
+  if (!needsWideFraming(el.prompt.value, characters)) return '';
+  return 'One character is lower than the other, so the picture shows both from head to feet. '
+    + 'To choose yourself, write "close-up" or "upper body" in the scene.';
+}
+
 /**
- * When the prompt asks for a camera angle the app helps with: says that wording for it is added
+ * When the prompt asks for a camera angle the app helps with: that wording for it is added
  * (camera-angle.js), or, for a profile from models that never draw one, what to use instead.
  */
-function showAngleHint() {
+function angleHintText() {
   const inUse = optionsInUse();
   // With two characters, an angle in one's own description counts where each has their own side.
   const { left = '', right = '' } = charactersInUse() ?? {};
   const texts = [el.prompt.value, ...(inUse.some(model => model.splitsPicture) ? [left, right] : [])];
   const angles = [...new Set(texts.flatMap(text => inUse.flatMap(model => cameraAnglesFor(text, model))))];
-  el.angleHint.hidden = angles.length === 0;
-  if (el.angleHint.hidden) return;
+  if (!angles.length) return '';
 
   const [first, ...others] = angles.map(angle => angle.name);
   const names = [first, ...others.map(name => name.toLowerCase())].join(' and ');
@@ -1448,14 +1463,10 @@ function showAngleHint() {
   const unable = angles.some(angle => angle.id === 'profile')
     ? inUse.filter(model => !model.drawsProfiles).map(model => model.name)
     : [];
-  if (!unable.length) {
-    el.angleHint.textContent = added;
-  } else if (isModalCompareAll(settings)) {
-    el.angleHint.textContent = `${added} ${unable.join(' and ')} will probably ignore the profile.`;
-  } else {
-    el.angleHint.textContent = `${unable[0]} hardly ever draws a true profile, whatever the wording. `
-      + 'For a 3D look in profile, use TUNIX 3D Pony, or a general model with the "3D animation" style.';
-  }
+  if (!unable.length) return added;
+  if (isModalCompareAll(settings)) return `${added} ${unable.join(' and ')} will probably ignore the profile.`;
+  return `${unable[0]} hardly ever draws a true profile, whatever the wording. `
+    + 'For a 3D look in profile, use TUNIX 3D Pony, or a general model with the "3D animation" style.';
 }
 
 /** The prompt box's label and example: with two characters, it holds the scene they share. */

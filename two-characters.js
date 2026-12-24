@@ -6,7 +6,8 @@
  * box, and the main prompt box holds the scene they share. How that reaches the model depends
  * on what it can do (see twoCharacterPrompt):
  *   - Modal's furry models draw each side of the picture from its own character's description
- *     (modal_service/two_characters.py), which keeps them apart;
+ *     (modal_service/two_characters.py), which keeps them apart. What one of them does in the
+ *     scene ("the wolf gives the fox flowers") goes to that one only (who-does-what.js);
  *   - the general models read one text that says who is on the left and who on the right;
  *   - Civitai has no way to split the picture, so there the two can still blend a little.
  *
@@ -18,6 +19,7 @@
  *   initTwoCharacters({ saved, onChange });  // once, at start-up
  *   refreshTwoCharacters({ shown, blends }); // after the mode or model changes
  *   showPlacementHint(scene)                 // suggest the other placement if the pose needs it
+ *   showRolesHint(scene, { shown })          // say how the scene was read, or ask who does it
  *   charactersInUse()                        // { left, right, stacked? }, or null for an ordinary picture
  *   fillCharacters(characters)               // put them in the form (null: turn the option off)
  *   cleanCharacters(data)                    // checked { left, right, stacked? }, or null
@@ -71,7 +73,7 @@ let onCharactersChange = () => {};
 
 /** Wires up the option. `saved` is what onChange last gave: { on, left, right, stacked }. */
 function initTwoCharacters({ saved, onChange }) {
-  for (const id of ['charactersBox', 'charactersOn', 'charactersFields', 'charactersPlacement', 'placementHint',
+  for (const id of ['charactersBox', 'charactersOn', 'charactersFields', 'charactersPlacement', 'placementHint', 'rolesHint',
     'characterLeftLabel', 'characterLeft', 'characterRightLabel', 'characterRight', 'charactersHint']) {
     characterEl[id] = document.getElementById(id);
   }
@@ -102,8 +104,8 @@ function charactersChanged() {
 function showCharacterFields() {
   characterEl.charactersFields.hidden = !characterEl.charactersOn.checked;
   const [first, second] = isStacked() ? ['Upper', 'Lower'] : ['Left', 'Right'];
-  characterEl.characterLeftLabel.textContent = `${first} character: looks and pose`;
-  characterEl.characterRightLabel.textContent = `${second} character: looks and pose`;
+  characterEl.characterLeftLabel.textContent = `${first} character: looks and what they do`;
+  characterEl.characterRightLabel.textContent = `${second} character: looks and what they do`;
 }
 
 /** Suggests "One above the other" while the words ask for such a pose and it isn't chosen. */
@@ -117,14 +119,35 @@ function showPlacementHint(scene) {
     : '';
 }
 
+/**
+ * Says how the scene was read: who does what. When it has something only one of them can be doing,
+ * without saying who, it asks. `shown`: a model in use gives each character their own actions.
+ */
+function showRolesHint(scene, { shown }) {
+  const characters = shown ? charactersInUse() : null;
+  characterEl.rolesHint.textContent = characters ? rolesHintText(scene, characters) : '';
+  characterEl.rolesHint.hidden = !characterEl.rolesHint.textContent;
+}
+
+function rolesHintText(scene, characters) {
+  const [first, second] = characters.stacked ? ['Upper', 'Lower'] : ['Left', 'Right'];
+  const { shared, left, right } = assignActions(scene, characters);
+  const read = [left && `${first}: ${left}.`, right && `${second}: ${right}.`].filter(Boolean).join(' ');
+  if (read) return `From the scene, who does what: ${read}`;
+  const action = oneSidedAction(shared);
+  if (!action) return '';
+  return `Who does the "${action}"? Take it out of the scene and write it in that character's box, `
+    + 'or say it with their species: "the wolf gives the fox flowers".';
+}
+
 /** Shows or hides the option. `blends`: the provider can't keep the two fully apart. */
 function refreshTwoCharacters({ shown, blends }) {
   characterEl.charactersBox.hidden = !shown;
   showCharacterFields();
   characterEl.charactersHint.textContent = blends
     ? "On Civitai the two can still share clothes or colors. Modal's furry models keep them apart."
-    : 'The box above is the scene both share: keep looks and clothes out of it. Side by side, Square and '
-      + 'Landscape give them the most room; one above the other, Portrait does.';
+    : 'The box above is the scene both share: keep looks and clothes out of it, and write what each one does '
+      + 'in their own box. Side by side, Square and Landscape give them the most room; one above the other, Portrait does.';
 }
 
 /** What to draw: the two descriptions (either may be ''), or null when the option is off or hidden. */
@@ -181,22 +204,24 @@ function needsWideFraming(scene, { left, right, stacked }) {
  * camera-angle.js).
  */
 function twoCharacterPrompt({ scene, characters, qualityTags, styleText, options }) {
-  const { left, right } = characters;
-  const framing = needsWideFraming(scene, characters) ? WIDE_FRAMING_TAGS : '';
-
   if (options.splitsPicture) {
+    // "The wolf gives the fox flowers" only goes to the wolf: when both read it, either may do it.
+    const split = splitScene(scene, characters);
+    const framing = needsWideFraming(split.scene, split.characters) ? WIDE_FRAMING_TAGS : '';
     // Each half gets a full prompt of its own, scene and style included: with only the
     // character's description, test images were cropped closer and lost some of the scene.
     const half = text => joinTags([
-      qualityTags, DUO_TAG, framing, angleWording(`${scene}, ${text}`, options), text, scene, styleText,
+      qualityTags, DUO_TAG, framing, angleWording(`${split.scene}, ${text}`, options), text, split.scene, styleText,
     ]);
     return {
-      prompt: joinTags([qualityTags, framing, DUO_TAG, scene, styleText]),
-      characters: [half(left), half(right)],
+      prompt: joinTags([qualityTags, framing, DUO_TAG, split.scene, styleText]),
+      characters: [half(split.characters.left), half(split.characters.right)],
       stacked: characters.stacked === true,
     };
   }
 
+  const { left, right } = characters;
+  const framing = needsWideFraming(scene, characters) ? WIDE_FRAMING_TAGS : '';
   const angle = angleWording(scene, options, { pair: true });
   if (options.isCheckpoint) {
     // BREAK starts a new part of the prompt, which at least avoids an extra character.

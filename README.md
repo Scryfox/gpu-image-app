@@ -164,11 +164,22 @@ and 3D animation models, a sentence for the general ones. Video prompts are sent
 in tests the fox wore the wolf's scarf and jacket in nearly every image. In Furry mode, tick
 **Two characters** under the prompt to give each one a box of their own:
 
-- the main box is the scene they share and what they do together ("giving a flower, garden, sunset");
+- the main box is the scene they share and what they do *together* ("dancing together, ballroom");
 - **Placement** is "Side by side", or "One above the other" for poses such as riding piggyback,
   sitting on shoulders or pinning someone down;
 - **Left character** and **Right character** (or **Upper** and **Lower**) hold each one's looks
-  *and pose* ("male wolf, red scarf, kneeling"; "female fox, blue dress, standing, hands on cheeks").
+  *and what that one does* ("male wolf, red scarf, kneeling, holding out a flower"; "female fox,
+  blue dress, standing, hands on cheeks").
+
+**Who does what.** Give each one a pose and an action in their own box: that is the surest way. You
+can also write it in the main box as a simple sentence that names them by species, name, or "he"
+and "she" ("the wolf stands next to the kneeling fox", "the fox gives the wolf flowers"). On Modal's
+furry models the app then gives each part of the sentence only to the character it's about, and
+shows under the boxes how it was read. What follows a comma without a name belongs to the one just
+named ("the wolf is kneeling, holding a flower, the fox is standing, arms crossed"), up to the
+place or the next name. If it was read wrong, write it in the boxes instead. When
+the main box says something only one of them can be doing, such as "kneeling", without saying who,
+the app asks. The code for this is in `who-does-what.js`.
 
 On Modal, the furry models then draw each part of the picture from its own description, and the
 border between the two follows their bodies. Very different poses work well (kneeling and standing, playing guitar and dancing, lying down and
@@ -359,6 +370,7 @@ and set a spending limit at the provider to be safe.
 | `loras.js` | The LoRAs box: looking up Civitai links, your LoRA list, on/off and strength |
 | `camera-angle.js` | Notices when a prompt asks for a camera angle (profile, from above, tilted…), and the wording added for each kind of model |
 | `two-characters.js` | The Two characters option: its boxes, and the prompts made from them for each kind of model |
+| `who-does-what.js` | Reads in the scene which of two characters does what, so that each one's prompt only holds their own actions |
 | `swipe.js` | The sideways swipe gesture used to page through images |
 | `sw.js` | Service worker: offline start and home-screen install (caches only the app's own files) |
 | `manifest.webmanifest`, `icon*.png`, `icon.svg` | Home-screen name and icons |

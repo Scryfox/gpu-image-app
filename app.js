@@ -384,7 +384,7 @@ async function startGeneration() {
   const prompt = el.prompt.value.trim();
   if (!prompt) {
     showError(charactersInUse()
-      ? 'Describe the scene first: where the two are and what they do.'
+      ? 'Describe the scene first: where the two are.'
       : `Type a description of the ${MODES[currentMode()].noun} first.`);
     el.prompt.focus();
     return;
@@ -1431,20 +1431,26 @@ function updateProviderLine() {
 
 /**
  * Says under the prompt what the app adds to it for camera angles and for framing two characters,
- * and in the two characters' box whether their pose needs the other placement.
+ * and in the two characters' box whether their pose needs the other placement and who does what.
  */
 function showAngleHint() {
   const hints = [angleHintText(), framingHintText()].filter(Boolean);
   el.angleHint.hidden = hints.length === 0;
   el.angleHint.textContent = hints.join(' ');
   showPlacementHint(el.prompt.value);
+  showRolesHint(el.prompt.value, { shown: optionsInUse().some(model => model.splitsPicture) });
 }
 
 /** With two heads at very different heights (one is kneeling, say): how the picture is framed. */
 function framingHintText() {
   const characters = charactersInUse();
   if (!characters || !optionsInUse().some(model => model.isCheckpoint)) return '';
-  if (!needsWideFraming(el.prompt.value, characters)) return '';
+  // Judged as twoCharacterPrompt does: on Modal, what the scene says of one counts as that one's pose.
+  const split = splitScene(el.prompt.value, characters);
+  const isWide = model => (model.splitsPicture
+    ? needsWideFraming(split.scene, split.characters)
+    : needsWideFraming(el.prompt.value, characters));
+  if (!optionsInUse().filter(model => model.isCheckpoint).some(isWide)) return '';
   return 'One head is probably lower than the other, so the picture shows both from head to feet. '
     + 'To choose yourself, write "close-up" or "upper body" in the scene.';
 }
@@ -1476,7 +1482,7 @@ function angleHintText() {
 /** The prompt box's label and example: with two characters, it holds the scene they share. */
 function showPromptLabel() {
   const { promptLabel, placeholder } = charactersInUse()
-    ? { promptLabel: 'Describe the scene: where they are and what they do', placeholder: 'dancing together, ballroom, chandelier, evening' }
+    ? { promptLabel: 'Describe the scene: where, and what they do together', placeholder: 'dancing together, ballroom, chandelier, evening' }
     : MODE_FORM_TEXT[currentMode()];
   el.promptLabel.textContent = promptLabel;
   el.prompt.placeholder = placeholder;

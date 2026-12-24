@@ -363,10 +363,12 @@
           <option value="stacked">One above the other</option>
         </select>
         <p class="hint" id="placementHint" hidden></p>
-        <label for="characterLeft" id="characterLeftLabel">Left character: looks and pose</label>
+        <label for="characterLeft" id="characterLeftLabel">Left character: looks and what they do</label>
         <textarea id="characterLeft" rows="2" placeholder="male wolf, grey fur, red scarf, kneeling, holding a flower"></textarea>
-        <label for="characterRight" id="characterRightLabel">Right character: looks and pose</label>
+        <label for="characterRight" id="characterRightLabel">Right character: looks and what they do</label>
         <textarea id="characterRight" rows="2" placeholder="female fox, orange fur, blue dress, standing, surprised"></textarea>
+        <!-- How the scene was read: who does what (who-does-what.js). -->
+        <p class="hint" id="rolesHint" role="status" hidden></p>
         <p class="hint" id="charactersHint"></p>
       </div>
     </div>
@@ -629,6 +631,7 @@
 <script src="styles.js"></script>
 <script src="loras.js"></script>
 <script src="camera-angle.js"></script>
+<script src="who-does-what.js"></script>
 <script src="two-characters.js"></script>
 <script src="swipe.js"></script>
 <script src="app.js"></script>

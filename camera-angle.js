@@ -11,6 +11,7 @@
  *   angleWording(prompt, options)    // the text to add for a model, given its modelOptions();
  *                                    // { pair: true } when the prompt is about two characters
  *   cameraAnglesFor(prompt, options) // the CAMERA_ANGLES entries that text comes from
+ *   cameraAnglesIn(prompt)           // all CAMERA_ANGLES entries the prompt asks for
  *
  * To add an angle, add an entry to CAMERA_ANGLES. Test its wording on every kind of model first:
  * the "Test models on Modal" workflow can compare several (see modal_service/README.md).

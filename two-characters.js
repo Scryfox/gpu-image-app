@@ -27,6 +27,13 @@
 
 /** For e621-trained models: exactly two characters in the picture. */
 const DUO_TAG = 'duo';
+/**
+ * Camera angles (ids in camera-angle.js) where one character tends to fill the picture and push
+ * the other out: both were there in 4 of 9 such images from Nova Animal XL. With DUO_TAG in each
+ * character's own prompt too, they were in 9 of 9. Elsewhere it isn't needed, and it sometimes
+ * added a third character (FurryToonMix).
+ */
+const CROWDING_ANGLES = ['from-below', 'tilted'];
 
 const characterEl = {};
 let onCharactersChange = () => {};
@@ -110,10 +117,9 @@ function twoCharacterPrompt({ scene, characters, qualityTags, styleText, options
   if (options.splitsPicture) {
     // Each half gets a full prompt of its own, scene and style included: with only the
     // character's description, test images were cropped closer and lost some of the scene.
-    // DUO_TAG is in all three: without it in the halves, one character often filled the picture
-    // seen from below (both were there in 4 of 9 images from Nova Animal XL, with it in 9 of 9).
+    const crowded = cameraAnglesIn(`${scene}, ${left}, ${right}`).some(({ id }) => CROWDING_ANGLES.includes(id));
     const half = text => joinTags([
-      qualityTags, DUO_TAG, angleWording(`${scene}, ${text}`, options), text, scene, styleText,
+      qualityTags, crowded ? DUO_TAG : '', angleWording(`${scene}, ${text}`, options), text, scene, styleText,
     ]);
     return { prompt: joinTags([qualityTags, DUO_TAG, scene, styleText]), characters: [half(left), half(right)] };
   }

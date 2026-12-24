@@ -658,9 +658,11 @@ class Generator:
         drawing = nullcontext()
         if characters:
             left, right = (encode_prompts(self.pipe, text, "")["prompt_embeds"] for text in characters)
-            drawing = two_characters(self.pipe, left, right, width, height, **(pair_settings or {}))
+            pair_settings = dict(pair_settings or {})
+            show_owners = pair_settings.pop("show", 0)  # for tests: adds a map of who owns what
+            drawing = two_characters(self.pipe, left, right, width, height, **pair_settings)
 
-        with drawing:
+        with drawing as owners:
             image = self.pipe(
                 **embeds,
                 width=width,
@@ -670,6 +672,8 @@ class Generator:
                 generator=torch.Generator("cuda").manual_seed(seed),
                 callback_on_step_end=report_step,
             ).images[0]
+        if characters and show_owners:
+            image = owners.picture(image)
 
         progress.pop(call_id, None)
         return {"image": jpeg_base64(image, quality=95), "seed": seed}

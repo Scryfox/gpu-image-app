@@ -82,7 +82,7 @@ class OwnerMap:
     """
 
     def __init__(self, width: int, height: int, fade_width: float, follow: float,
-                 stacked: bool = False, border: float = 0.5, spread: float = 0.0):
+                 stacked: bool = False, border: float = 0.5, spread: float = 0.0, bodies: int = 0):
         self.width = width
         self.height = height
         self.fade_width = fade_width
@@ -90,6 +90,8 @@ class OwnerMap:
         self.stacked = stacked
         self.border = border
         self.spread = spread
+        self.bodies = bodies
+        self._looks: torch.Tensor | None = None     # this step's sum of who looks at whom (for `bodies`)
         self.step = -1  # counts the runs of the image model, from 0
         self._halves: dict[int, torch.Tensor] = {}  # second_share() per grid size
         self._votes: list[torch.Tensor] = []        # this step's answers, one per layer
@@ -118,6 +120,10 @@ class OwnerMap:
             layer(picture).view(1, tokens, attn.heads, -1).transpose(1, 2).float()
             for layer in (attn.to_q, attn.to_k)
         )
+        if self.bodies:
+            looks = (query @ key.transpose(-1, -2) / query.shape[-1] ** 0.5).softmax(dim=-1).mean(dim=1)[0]
+            self._looks = looks if self._looks is None else self._looks + looks
+            return
         # With `spread`, partly by the border as it is now instead of by the halves: a body that lies
         # across both halves can then still end up with one owner.
         belongs = self.halves(tokens, picture) * (1 - self.spread)
@@ -129,16 +135,54 @@ class OwnerMap:
     def next_step(self):
         """Counts the votes of the step just made. Called before each run of the image model."""
         self.step += 1
-        if not self._votes:
+        if self._looks is not None:
+            owners = self._owners_of_bodies(self._looks)
+            self._looks = None
+        elif self._votes:
+            looks_right = torch.stack(self._votes).mean(dim=0)
+            self._votes = []
+            owners = ((looks_right - 0.5) * self.follow + 0.5).clamp(0, 1)
+        else:
             return
-        looks_right = torch.stack(self._votes).mean(dim=0)
-        self._votes = []
-        owners = ((looks_right - 0.5) * self.follow + 0.5).clamp(0, 1)
         owners = owners.view(1, 1, *grid_of(owners.numel(), self.width, self.height))
         previous = self._owners
         if previous is None:
             previous = self.halves(owners.numel(), owners).view_as(owners)
         self._owners = previous * MEMORY + owners * (1 - MEMORY)
+
+
+    def _owners_of_bodies(self, looks: torch.Tensor) -> torch.Tensor:
+        """
+        One owner per body, from how much each spot looks at each other spot ([tokens, tokens]).
+
+        Every spot repeatedly takes over the average share of the spots it has most to do with,
+        so the shares even out within a body, but hardly between two bodies. A body then goes to
+        the character in whose part of the picture most of it is.
+        """
+        tokens = looks.shape[0]
+        looks = looks.clone().fill_diagonal_(0)
+        looks = (looks + looks.T) / 2
+        strongest = looks.topk(max(8, tokens // 40), dim=-1)
+        links = torch.zeros_like(looks).scatter_(1, strongest.indices, strongest.values)
+        links = links / links.sum(dim=-1, keepdim=True).clamp_min(1e-9)
+        start = self.halves(tokens, links)
+        share = start
+        for _ in range(int(self.bodies)):
+            share = 0.95 * (links @ share) + 0.05 * start
+        low, high = share.quantile(0.1), share.quantile(0.9)
+        middle, width = (low + high) / 2, (high - low).clamp_min(1e-3)
+        return ((share - middle) / width * self.follow / 2 + 0.5).clamp(0, 1)
+
+    def picture(self, image):
+        """For tests: the image with, below it, who owns what (white = the second character)."""
+        from PIL import Image
+
+        owners = self._owners if self._owners is not None else torch.zeros(1, 1, 1, 1)
+        levels = (owners[0, 0].float().cpu() * 255).byte().numpy()
+        shown = Image.new("RGB", (image.width * 2, image.height))
+        shown.paste(image, (0, 0))
+        shown.paste(Image.blend(image, Image.fromarray(levels).convert("RGB").resize(image.size), 0.7), (image.width, 0))
+        return shown
 
 
 class CharacterAttention:
@@ -204,7 +248,7 @@ class PairSelfAttention:
 @contextmanager
 def two_characters(pipe, left_embeds, right_embeds, width: int, height: int,
                    shared_weight: float = SHARED_WEIGHT, fade_width: float = FADE_WIDTH, follow: float = FOLLOW,
-                   stacked: bool = False, border: float = 0.5, spread: float = 0.0, contrast: float = 0.0,
+                   stacked: bool = False, border: float = 0.5, spread: float = 0.0, contrast: float = 0.0, bodies: int = 0,
                    apart: float = 0.0, apart_steps: int = 12):
     """
     While this is active, `pipe` draws two separate characters. Always switched off after.
@@ -214,11 +258,12 @@ def two_characters(pipe, left_embeds, right_embeds, width: int, height: int,
                     with one above the other (otherwise left and right)
       border        where the two parts meet: 0.33 gives the first character a third of the picture
       spread        0 to 1: how much the border follows itself from step to step rather than the halves
+      bodies        gives whole bodies one owner; the number of rounds, e.g. 30 (replaces `spread`)
       contrast      pushes each character away from the other's prompt, e.g. 0.3
       apart         how much less the two see of each other in self-attention, e.g. 4, for the
                     first `apart_steps` steps
     """
-    owners = OwnerMap(width, height, fade_width, follow, bool(stacked), border, spread)
+    owners = OwnerMap(width, height, fade_width, follow, bool(stacked), border, spread, int(bodies))
     for_characters = CharacterAttention(left_embeds, right_embeds, owners, shared_weight, contrast)
 
     def processor_for(name: str, processor):

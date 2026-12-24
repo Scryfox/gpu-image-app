@@ -8,7 +8,8 @@
  *
  * Use (app.js):
  *   cameraAngleIn(prompt)          // the CAMERA_ANGLES entry the prompt asks for, or null
- *   angleWording(prompt, options)  // the text to add for a model, given its modelOptions()
+ *   angleWording(prompt, options)  // the text to add for a model, given its modelOptions();
+ *                                  // { pair: true } when the prompt is about two characters
  *
  * To add an angle, add an entry to CAMERA_ANGLES. Test its wording on every kind of model first:
  * the "Test models on Modal" workflow can compare several (see modal_service/README.md).
@@ -82,13 +83,13 @@ function cameraAngleIn(prompt) {
 }
 
 /** What to add before the user's words for this model; '' if nothing is needed. */
-function angleWording(prompt, options) {
+function angleWording(prompt, options, { pair = FACING_EACH_OTHER.test(prompt) } = {}) {
   const angle = cameraAngleIn(prompt);
   if (!angle) return '';
   // Video prompts stay as typed: a sentence like the ones above made realistic people turn into
   // cartoons in 3 of 4 test clips.
   if (options.mode === 'video') return '';
   if (options.isCheckpoint) return angle.tagsFor(options);
-  if (FACING_EACH_OTHER.test(prompt)) return angle.sentenceForPair;
+  if (pair) return angle.sentenceForPair;
   return angle.sentence(FACING_RIGHT.test(prompt) ? 'right' : 'left');
 }

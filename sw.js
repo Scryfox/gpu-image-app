@@ -5,7 +5,7 @@
  */
 'use strict';
 
-const CACHE_NAME = 'gpu-image-v31';
+const CACHE_NAME = 'gpu-image-v32';
 const APP_FILES = [
   './',
   './index.html',
@@ -15,6 +15,7 @@ const APP_FILES = [
   './styles.js',
   './loras.js',
   './camera-angle.js',
+  './two-characters.js',
   './swipe.js',
   './manifest.webmanifest',
   './icon.svg',

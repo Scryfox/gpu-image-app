@@ -50,9 +50,11 @@ closing the app just like a single image. If one image fails, the others still a
 video) with each Modal model of the current mode, from the same prompt and seed. Each model
 uses its own size for the chosen shape, and its own recommended tags, negative prompt and CFG
 (anything typed under Advanced applies to all). Swipe through the results to compare; each is
-labelled with its model. In Furry mode that's 11 images: the 6 furry models and the 5 general
-models made furry (below). In Normal mode it's 8: the 5 general models and the 3 for 3D
-animation. The fal.ai models aren't part of it.
+labelled with its model. In Normal mode that's 8 images: the 5 general models and the 3 for 3D
+animation. The fal.ai models aren't part of it. Furry mode has two choices:
+
+- **Every furry model:** 6 images, one with each model made for furry art.
+- **Every model, general ones too:** 11 images, adding the 5 general models made furry (below).
 
 **Furry art from the general models (Modal).** In Furry mode, the Model menu on Modal has two
 groups: **Furry models** (made for furry art) and **General models, made furry**: Qwen-Image
@@ -147,6 +149,28 @@ for the general ones. Video prompts are sent as typed.
   are left alone, as they usually mean the framing, and so is a three-quarter view from behind.
 - *Direction:* the general models turn characters to the left of the picture unless you write
   "facing right"; the furry and 3D animation models choose for themselves.
+
+**Two characters.** From one prompt that describes two characters, the furry models mix them up:
+in tests the fox wore the wolf's scarf and jacket in nearly every image. In Furry mode, tick
+**Two characters** under the prompt to give each one a box of their own:
+
+- the main box is the scene they share and what they do together ("giving a flower, garden, sunset");
+- **Left character** and **Right character** hold each one's looks *and pose* ("male wolf, red
+  scarf, kneeling"; "female fox, blue dress, standing, hands on cheeks").
+
+On Modal, the furry models then draw each side of the picture from its own description. Very
+different poses work well (kneeling and standing, playing guitar and dancing, lying down and
+bending over). Things to know:
+
+- When a leg or arm reaches far across the middle, as in a carry or a kick, it can still get the
+  other character's colors, or the wrong one does the kicking. Make a few images, try Square for
+  carries, or swap left and right.
+- Square and Landscape give the two the most room.
+- "Talking to each other" tends to add speech bubbles; "looking at each other" doesn't.
+- The general models made furry get the same descriptions as sentences ("On the left: …"), so
+  both **Every model** choices work. Civitai can't draw the sides separately, so there the two can
+  still share clothes or colors.
+- The characters are saved with saved prompts and put back by **Reuse**.
 
 **LoRAs.** A LoRA is a small add-on file that teaches a model a style, a look or a concept.
 When the chosen model can use them, a **LoRAs** box appears under the Style menu:
@@ -312,10 +336,12 @@ and set a spending limit at the provider to be safe.
 | `styles.js` | The Style menu: built-in styles, your own styles, and the text they add |
 | `loras.js` | The LoRAs box: looking up Civitai links, your LoRA list, on/off and strength |
 | `camera-angle.js` | Notices when a prompt asks for a profile or three-quarter view, and the wording added for each kind of model |
+| `two-characters.js` | The Two characters option: its boxes, and the prompts made from them for each kind of model |
 | `swipe.js` | The sideways swipe gesture used to page through images |
 | `sw.js` | Service worker: offline start and home-screen install (caches only the app's own files) |
 | `manifest.webmanifest`, `icon*.png`, `icon.svg` | Home-screen name and icons |
 | `modal_service/app.py` | The GPU server deployed to Modal: downloads the models, generates images and videos, small web API |
+| `modal_service/two_characters.py` | Draws each side of a picture from its own character's prompt (furry and 3D animation models) |
 | `modal_service/README.md` | Setup steps for the Modal service |
 | `.github/workflows/deploy-modal.yml` | GitHub Action that deploys the Modal service and downloads the models |
 | `.github/workflows/test-modal.yml` | GitHub Action that makes one test image or video with each model and keeps them for 3 days |

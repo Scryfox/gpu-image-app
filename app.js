@@ -28,11 +28,13 @@ const DEFAULT_SETTINGS = {
   runpodTemplate: RUNPOD_DEFAULT_TEMPLATE,
   imageCount: 1,          // images per Generate tap (the "Images" chips)
   modalCompareAll: false, // Modal: one image with each model of the mode per tap ("Every model")
+  modalCompareFurryOnly: false, // …in Furry mode, only with the furry models ("Every furry model")
   styleId: '',            // the Style menu's choice (styles.js); '' means none
+  twoCharacters: null,    // the "Two characters" option: { on, left, right } (two-characters.js)
   demoMode: 'furry',      // the Demo provider has no models, so it keeps its mode here
   // Also kept (see migrateSettings), both keyed by mode ('furry', 'normal', 'video'):
   //   modeProviders: the provider last used for that mode, so switching back returns to it;
-  //   modalPicks:    the Modal model (or "Every model") last chosen in that mode.
+  //   modalPicks:    the Modal model (or EVERY_MODEL, EVERY_FURRY_MODEL) last chosen in that mode.
 };
 
 /** Most images one Generate tap can make. */
@@ -166,6 +168,8 @@ const el = {
   qualityTagsText: $('qualityTagsText'),
   leadInHint: $('leadInHint'),
   angleHint: $('angleHint'),
+  characterLeft: $('characterLeft'),
+  characterRight: $('characterRight'),
   checkpointOnly: document.querySelectorAll('[data-checkpoint-only]'),
   generate: $('generateBtn'),
   providerLine: $('providerLine'),
@@ -379,14 +383,22 @@ async function startGeneration() {
 
   const prompt = el.prompt.value.trim();
   if (!prompt) {
-    showError(`Type a description of the ${MODES[currentMode()].noun} first.`);
+    showError(charactersInUse()
+      ? 'Describe the scene first: where the two are and what they do.'
+      : `Type a description of the ${MODES[currentMode()].noun} first.`);
     el.prompt.focus();
+    return;
+  }
+  const characters = charactersInUse();
+  if (characters && !(characters.left && characters.right)) {
+    showError('Describe both characters, or turn off "Two characters".');
+    (characters.left ? el.characterRight : el.characterLeft).focus();
     return;
   }
   const provider = PROVIDERS[settings.provider];
   const options = modelOptions();
   const style = selectedStyle();
-  const plans = planJobs(provider, prompt, style);
+  const plans = planJobs(provider, prompt, style, characters);
   const count = plans.length;
   const usesCheckpoint = optionsInUse().some(model => model.isCheckpoint); // so negative prompt and CFG apply
 
@@ -404,6 +416,7 @@ async function startGeneration() {
       negativePrompt: usesCheckpoint ? el.negative.value.trim() : '',
       guidance: usesCheckpoint && el.guidance.value ? parseFloat(el.guidance.value) : null,
       style: style ? { id: style.id, name: style.name, text: style.text } : null,
+      characters, // { left, right } for a picture of two, or null
     },
   };
 
@@ -467,7 +480,7 @@ async function startGeneration() {
  * Anything typed under Advanced (negative prompt, CFG, steps) applies to every image, except
  * that models with a fixed number of steps always use their own.
  */
-function planJobs(provider, prompt, style = null) {
+function planJobs(provider, prompt, style = null, characters = null) {
   const seedInput = parseInt(el.seed.value, 10);
   const randomSeed = () => Math.floor(Math.random() * 2 ** 31);
   const typedNegative = el.negative.value.trim();
@@ -481,7 +494,11 @@ function planJobs(provider, prompt, style = null) {
     const { width, height } = selectedSize(modelSettings);
     const defaultSteps = provider.defaultSteps(modelSettings);
     return {
-      prompt: fullPrompt(prompt, style, options, addTags),
+      ...(characters
+        ? twoCharacterPrompt({
+          scene: prompt, characters, options, qualityTags: addTags ? options.qualityTags : '', styleText: style?.text ?? '',
+        })
+        : { prompt: fullPrompt(prompt, style, options, addTags) }),
       negativePrompt: typedNegative || options.negative,
       guidance: Number.isFinite(typedGuidance) ? typedGuidance : options.guidance,
       width,
@@ -639,6 +656,7 @@ async function makeHistoryItem(provider, record, entry, report, signal, { timedF
     negativePrompt: display.negativePrompt,
     guidance: display.guidance,
     style: display.style ?? null,    // { id, name, text } of the Style used, if any
+    characters: display.characters ?? null, // { left, right }: `prompt` is then the scene they share
     loras: job.loras ?? [],          // the LoRAs used (see loras.js); items from before LoRAs: none
     seed: result.noSeed ? null : result.seed ?? job.seed, // null: the model has no seeds
     seconds: timedFrom == null ? null : Math.round((Date.now() - timedFrom) / 1000),
@@ -756,6 +774,7 @@ function showItem(item) {
   releasePreviewUrls();
   currentObjectUrl = item.blob ? URL.createObjectURL(item.blob) : null;
   const source = currentObjectUrl ?? item.remoteUrl;
+  const description = describeScene(item.prompt, item.characters);
 
   if (item.kind === 'video') {
     stopVideo();
@@ -764,19 +783,19 @@ function showItem(item) {
     currentPosterUrl = item.posterBlob ? URL.createObjectURL(item.posterBlob) : null;
     if (currentPosterUrl) el.video.poster = currentPosterUrl; else el.video.removeAttribute('poster');
     el.video.src = source;
-    el.video.setAttribute('aria-label', item.prompt);
+    el.video.setAttribute('aria-label', description);
     el.video.hidden = false;
     playVideo();
   } else {
     stopVideo();
     el.image.src = source;
-    el.image.alt = item.prompt;
+    el.image.alt = description;
     el.image.hidden = false;
   }
   el.placeholder.hidden = true;
   el.stage.style.aspectRatio = `${item.width} / ${item.height}`;
 
-  el.caption.textContent = item.prompt;
+  el.caption.textContent = description;
   el.note.textContent = [
     item.provider,
     item.model,
@@ -965,13 +984,15 @@ function readPromptForm() {
     guidance: Number.isFinite(guidance) ? guidance : null,
     styleId: selectedStyle()?.id ?? '',
     loras: loraSelection(),
+    characters: cleanCharacters(charactersInUse()),
   };
 }
 
 /** Puts a saved prompt back into the form. The seed is cleared so each use makes a new image. */
 function fillPromptForm(entry) {
+  if (entry.characters) switchMode('furry'); // the only mode with two characters
   el.prompt.value = entry.prompt;
-  showAngleHint();
+  fillCharacters(entry.characters ?? null);
   el.negative.value = entry.negativePrompt ?? '';
   el.steps.value = entry.steps ?? '';
   el.guidance.value = entry.guidance ?? '';
@@ -1003,7 +1024,7 @@ function restoreStyle(styleId, styleName) {
 function reuseCurrent() {
   if (!currentItem) return;
   el.prompt.value = currentItem.prompt;
-  showAngleHint();
+  fillCharacters(currentItem.characters ?? null);
   el.seed.value = '';
   updateSeedLock();
   el.negative.value = currentItem.negativePrompt ?? '';
@@ -1146,6 +1167,8 @@ async function renderHistory() {
  *   hasSeed: false for models that take no seed (ChatGPT's image models, for one);
  *   loraFamily: which LoRAs it takes (see loras.js), or null for none;
  *   promptLeadIn: text put before the prompt (general models in Furry mode), or '';
+ *   promptLeadInForTwo: the same for a picture of two characters;
+ *   splitsPicture: true for models that can draw each half from its own prompt (two-characters.js);
  *   drawsProfiles: false for models that ignore requests for a side view (then `name` is set);
  *   threeQuarterTags: tags for a three-quarter view, for checkpoints that need their own, or ''
  *     (see camera-angle.js).
@@ -1160,6 +1183,8 @@ function modelOptions(forSettings = settings) {
     hasSeed: true,
     loraFamily: null,
     promptLeadIn: '',
+    promptLeadInForTwo: '',
+    splitsPicture: false,
     drawsProfiles: true,
     threeQuarterTags: '',
     ...provider.modelOptions?.(forSettings),
@@ -1214,7 +1239,7 @@ function switchMode(mode) {
   if (provider.id === 'modal') {
     const pick = settings.modalPicks[mode];
     const models = modalModelsInMode(mode);
-    settings.modalCompareAll = pick === EVERY_MODEL;
+    setComparison(pick);
     settings.modalModel = models.some(m => m.id === pick) ? pick : models[0].id;
   } else if (provider.id === 'demo') {
     settings.demoMode = mode;
@@ -1228,7 +1253,7 @@ function rememberChoices() {
   const mode = currentMode();
   settings.modeProviders[mode] = settings.provider;
   if (settings.provider === 'modal') {
-    settings.modalPicks[mode] = isModalCompareAll(settings) ? EVERY_MODEL : settings.modalModel;
+    settings.modalPicks[mode] = comparisonPick() || settings.modalModel;
   }
   saveSettings(settings);
 }
@@ -1257,8 +1282,33 @@ const MODEL_CHOICES = {
   fal: { models: () => FAL_MODELS, settingKey: 'falModel' },
 };
 
-/** The switcher's value for "Every model" (Modal only). */
+/** The switcher's values for "Every model" and, in Furry mode, "Every furry model" (Modal only). */
 const EVERY_MODEL = '__every_model__';
+const EVERY_FURRY_MODEL = '__every_furry_model__';
+
+/** Which of the two is in use, or '' when a single model is. */
+function comparisonPick() {
+  if (!isModalCompareAll(settings)) return '';
+  return currentMode() === 'furry' && settings.modalCompareFurryOnly ? EVERY_FURRY_MODEL : EVERY_MODEL;
+}
+
+/** Turns on the comparison a switcher value stands for; any other value turns comparing off. */
+function setComparison(pick) {
+  settings.modalCompareAll = pick === EVERY_MODEL || pick === EVERY_FURRY_MODEL;
+  settings.modalCompareFurryOnly = pick === EVERY_FURRY_MODEL;
+}
+
+/** The switcher's entries for making one image with each of several models. */
+function comparisonOptions() {
+  const mode = currentMode();
+  const { noun, nouns } = MODES[mode];
+  const count = furryOnly => modalCompareModels({ ...settings, modalCompareFurryOnly: furryOnly }).length;
+  if (mode !== 'furry') return [new Option(`Every model (one ${noun} each, ${count(false)} ${nouns})`, EVERY_MODEL)];
+  return [
+    new Option(`Every furry model (one ${noun} each, ${count(true)} ${nouns})`, EVERY_FURRY_MODEL),
+    new Option(`Every model, general ones too (${count(false)} ${nouns})`, EVERY_MODEL),
+  ];
+}
 
 /**
  * Providers whose models share one menu in a mode, so picking a model also picks its provider:
@@ -1282,11 +1332,7 @@ function updateModelSwitcher() {
   el.modelSelect.replaceChildren(...groupedOptions(choice.models(), model =>
     // The Settings label says "set below"; here the link lives in Settings.
     new Option(model.id === 'custom' ? 'Other Civitai model (link in Settings)' : model.label, model.id)));
-  if (settings.provider === 'modal') {
-    const { noun, nouns } = MODES[currentMode()];
-    const count = modalCompareModels(settings).length;
-    el.modelSelect.append(new Option(`Every model (one ${noun} each, ${count} ${nouns})`, EVERY_MODEL));
-  }
+  if (settings.provider === 'modal') el.modelSelect.append(...comparisonOptions());
   for (const providerId of otherMenuProviders()) {
     const { label } = PROVIDERS[providerId];
     el.modelSelect.append(...groupedOptions(MODEL_CHOICES[providerId].models(), model => {
@@ -1296,7 +1342,7 @@ function updateModelSwitcher() {
       return option;
     }, name => `On ${label}: ${name}`));
   }
-  el.modelSelect.value = isModalCompareAll(settings) ? EVERY_MODEL : settings[choice.settingKey];
+  el.modelSelect.value = comparisonPick() || settings[choice.settingKey];
   if (el.modelSelect.selectedIndex < 0) el.modelSelect.selectedIndex = 0; // saved id no longer listed
 }
 
@@ -1326,11 +1372,9 @@ function switchModel() {
   if (!MODEL_CHOICES[settings.provider]) return;
   const picked = el.modelSelect.selectedOptions[0];
   if (picked.dataset.provider) settings.provider = picked.dataset.provider; // a model of another provider
-  if (picked.value === EVERY_MODEL) {
-    settings.modalCompareAll = true; // the single-model choice is kept for when this is turned off
-  } else {
+  if (settings.provider === 'modal') setComparison(picked.value);
+  if (!comparisonPick()) { // when comparing, the single-model choice is kept for afterwards
     settings[MODEL_CHOICES[settings.provider].settingKey] = picked.dataset.model ?? picked.value;
-    if (settings.provider === 'modal') settings.modalCompareAll = false;
   }
   rememberChoices();
   updateProviderLine();
@@ -1350,8 +1394,8 @@ function updateProviderLine() {
   el.modeHint.hidden = PROVIDER_READY[provider.id](settings);
   el.modeHint.textContent = `${MODES[mode].label} mode runs on ${provider.label}: `
     + 'add its details in Settings (the gear, top right) first.';
-  el.promptLabel.textContent = MODE_FORM_TEXT[mode].promptLabel;
-  el.prompt.placeholder = MODE_FORM_TEXT[mode].placeholder;
+  refreshTwoCharacters({ shown: mode === 'furry', blends: options.isCheckpoint && !options.splitsPicture });
+  showPromptLabel();
 
   showModeHistory(); // when the mode changed: that mode's History and newest item
   updateModelSwitcher(); // keeps the main page's switcher in step with Settings
@@ -1391,9 +1435,13 @@ function updateProviderLine() {
  */
 function showAngleHint() {
   const inUse = optionsInUse();
-  el.angleHint.hidden = !inUse.some(model => angleWording(el.prompt.value, model));
+  // With two characters, an angle in one's own description counts where each has their own half.
+  const { left = '', right = '' } = charactersInUse() ?? {};
+  const texts = [el.prompt.value, ...(inUse.some(model => model.splitsPicture) ? [left, right] : [])];
+  const asking = texts.find(text => inUse.some(model => angleWording(text, model)));
+  el.angleHint.hidden = asking === undefined;
   if (el.angleHint.hidden) return;
-  const angle = cameraAngleIn(el.prompt.value);
+  const angle = cameraAngleIn(asking);
   const unable = angle.id === 'profile'
     ? inUse.filter(model => !model.drawsProfiles).map(model => model.name)
     : [];
@@ -1407,6 +1455,15 @@ function showAngleHint() {
     ? `${added} ${names} will probably ignore it.`
     : `${names} hardly ever draws a true profile, whatever the wording. For a 3D look in profile, `
       + 'use TUNIX 3D Pony, or a general model with the "3D animation" style.';
+}
+
+/** The prompt box's label and example: with two characters, it holds the scene they share. */
+function showPromptLabel() {
+  const { promptLabel, placeholder } = charactersInUse()
+    ? { promptLabel: 'Describe the scene: where they are and what they do', placeholder: 'dancing together, ballroom, chandelier, evening' }
+    : MODE_FORM_TEXT[currentMode()];
+  el.promptLabel.textContent = promptLabel;
+  el.prompt.placeholder = placeholder;
 }
 
 /** Says what a general model in Furry mode adds to the prompt, so the result isn't a mystery. */
@@ -1642,6 +1699,15 @@ async function init() {
   populateModelList();
   bindEvents();
   initSavedPrompts({ readForm: readPromptForm, fillForm: fillPromptForm });
+  initTwoCharacters({
+    saved: settings.twoCharacters,
+    onChange: twoCharacters => {
+      settings.twoCharacters = twoCharacters;
+      saveSettings(settings);
+      showPromptLabel();
+      showAngleHint();
+    },
+  });
   initStyles({
     selectedId: settings.styleId,
     onSelect: styleId => { settings.styleId = styleId; saveSettings(settings); },

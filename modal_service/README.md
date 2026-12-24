@@ -111,6 +111,10 @@ models) and tick **thumbnails**: a small copy of each image is printed
 in the run's log. To compare wordings, put `||` between several prompts, and set **seeds** to
 make more than one image of each. The repository is public, so anyone can see that prompt and those copies.
 
+For two characters (furry and 3D animation models), write the prompt as `shared ## left ## right`.
+**pair_settings** tries other settings than those in `two_characters.py`, e.g.
+`shared_weight=0.3,follow=2`.
+
 ## Changing things
 
 - **Add a furry or 3D animation model:** add it to `FURRY_CHECKPOINTS` or `ANIMATION_CHECKPOINTS`

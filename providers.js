@@ -783,8 +783,12 @@ const MODAL_ANIMATION_MODELS = [
  * The Style menu then picks the look. The service runs `serviceModel`; their images go in the
  * Furry History. Without the lead-in, the same models are in Normal mode.
  */
+const FURRY_LOOK = "an animal head with a snout, the animal's fur, scales or feathers all over, and a tail";
 const FURRY_LEAD_IN = 'furry art, anthro, a bipedal anthropomorphic animal character with a human-like body shape, '
-  + "an animal head with a snout, the animal's fur, scales or feathers all over, and a tail";
+  + FURRY_LOOK;
+/** The same for a picture of two (two-characters.js). */
+const FURRY_LEAD_IN_FOR_TWO = 'furry art, anthro, two separate characters, each a bipedal anthropomorphic animal '
+  + `with a human-like body shape, ${FURRY_LOOK}`;
 /** Their order in the menu: most reliably anthro first. Z-Image Turbo is last: with a bare
  *  prompt ("wolf, female, red scarf") it drew a four-legged wolf; with clothes or a pose, fine. */
 const GENERAL_FURRY_ORDER = ['qwen-image-2.1-turbo', 'qwen-image-2.1', 'ernie-image-turbo', 'flux2-klein-4b', 'z-image-turbo'];
@@ -796,6 +800,7 @@ const MODAL_GENERAL_FURRY_MODELS = GENERAL_FURRY_ORDER.map(id => MODAL_NORMAL_MO
   mode: 'furry',
   group: 'General models, made furry',
   promptLeadIn: FURRY_LEAD_IN,
+  promptLeadInForTwo: FURRY_LEAD_IN_FOR_TWO,
 }));
 
 /** Video models on Modal: 5-second clips with sound, at about 540p. */
@@ -824,14 +829,19 @@ function modalModelsInMode(mode) {
   return MODAL_MODELS.filter(m => m.mode === mode);
 }
 
-/** True when Generate should make one image (or video) with each model of the chosen mode ("Every model"). */
+/** True when Generate should make one image (or video) with each of several models ("Every model"). */
 function isModalCompareAll(settings) {
   return settings.provider === 'modal' && settings.modalCompareAll === true;
 }
 
-/** The models "Every model" runs: all of the chosen model's mode. */
+/**
+ * The models "Every model" runs: all of the chosen model's mode. In Furry mode, "Every furry
+ * model" leaves out the general models and runs only the ones made for furry art.
+ */
 function modalCompareModels(settings) {
-  return modalModelsInMode(modalModelFor(settings).mode);
+  const { mode } = modalModelFor(settings);
+  const models = modalModelsInMode(mode);
+  return mode === 'furry' && settings.modalCompareFurryOnly ? models.filter(m => m.isCheckpoint) : models;
 }
 
 /** How long the GPU of each kind of model usually takes to start, for the waiting message. */
@@ -855,8 +865,11 @@ const ModalProvider = {
   describe(settings) {
     if (isModalCompareAll(settings)) {
       const models = modalCompareModels(settings);
-      const { nouns } = MODES[models[0].mode];
-      return `Modal · every ${MODES[models[0].mode].label.toLowerCase()} model (${models.length} ${nouns})`;
+      const { label, nouns } = MODES[models[0].mode];
+      const which = models[0].mode === 'furry' && !settings.modalCompareFurryOnly
+        ? 'every model in Furry mode' // the general ones too
+        : `every ${label.toLowerCase()} model`;
+      return `Modal · ${which} (${models.length} ${nouns})`;
     }
     const model = modalModelFor(settings);
     return `Modal · ${model.shortName ?? model.label}`;
@@ -878,6 +891,8 @@ const ModalProvider = {
       fixedSteps: model.fixedSteps === true,
       loraFamily: model.loraFamily ?? null, // which LoRAs fit (see loras.js); null: none
       promptLeadIn: model.promptLeadIn ?? '', // general models in Furry mode: FURRY_LEAD_IN
+      promptLeadInForTwo: model.promptLeadInForTwo ?? '',
+      splitsPicture: model.isCheckpoint === true, // see modal_service/two_characters.py
       drawsProfiles: model.drawsProfiles !== false,
       threeQuarterTags: model.threeQuarterTags ?? '',
       name: model.shortName ?? model.label,
@@ -918,6 +933,7 @@ const ModalProvider = {
         ? (job.negativePrompt ?? '')
         : [job.negativePrompt, SAFE_NEGATIVE].filter(Boolean).join(', ');
       body.guidance = job.guidance ?? model.guidance;
+      if (job.characters) body.characters = job.characters; // [left, right] prompts (two-characters.js)
     }
     if (job.loras?.length) {
       // The service downloads LoRAs from Civitai, which some authors don't allow.

@@ -3,9 +3,10 @@
  * and backup files (export / import).
  *
  * A saved prompt holds what's needed to set the form up again:
- *   { id, name, prompt, negativePrompt, width, height, steps, guidance, styleId?, loras?, savedAt }
+ *   { id, name, prompt, negativePrompt, width, height, steps, guidance, styleId?, loras?, characters?, savedAt }
  * styleId is the Style menu's choice ('' = none); prompts saved before styles existed have none.
  * loras are the LoRAs that were on (see loras.js); prompts saved before LoRAs existed have none.
+ * characters is { left, right } for a picture of two (see two-characters.js); others have none.
  * The seed isn't kept, so each use makes a new image.
  *
  * app.js connects this to the form by calling initSavedPrompts({ readForm, fillForm }).
@@ -64,6 +65,7 @@ function isValidEntry(p) {
 /** Copies only the known fields, with sensible types, from saved or imported data. */
 function cleanEntry(p) {
   const num = v => (Number.isFinite(Number(v)) && v !== null && v !== '' ? Number(v) : null);
+  const characters = cleanCharacters(p.characters);
   return {
     id: typeof p.id === 'string' && p.id ? p.id : newPromptId(),
     name: p.name.trim().slice(0, 60),
@@ -76,6 +78,7 @@ function cleanEntry(p) {
     ...(typeof p.styleId === 'string' ? { styleId: p.styleId } : {}),
     // The LoRAs that were on (see loras.js), checked like everything else imported.
     ...(Array.isArray(p.loras) ? { loras: p.loras.map(cleanLora).filter(Boolean).slice(0, 20) } : {}),
+    ...(characters ? { characters } : {}),
     savedAt: num(p.savedAt) ?? Date.now(),
   };
 }
@@ -109,7 +112,7 @@ function localDateStamp() {
 
 /**
  * Wires up the saved-prompts controls.
- *   readForm() -> { prompt, negativePrompt, width, height, steps, guidance, styleId, loras } from the form
+ *   readForm() -> { prompt, negativePrompt, width, height, steps, guidance, styleId, loras, characters } from the form
  *   fillForm(entry) puts a saved prompt back into the form
  */
 function initSavedPrompts({ readForm, fillForm }) {
@@ -175,7 +178,7 @@ function initSavedPrompts({ readForm, fillForm }) {
     ui.count.textContent = all.length ? `(${all.length})` : '';
     const query = ui.filter.value.trim().toLowerCase();
     const shown = query
-      ? all.filter(p => `${p.name} ${p.prompt}`.toLowerCase().includes(query))
+      ? all.filter(p => `${p.name} ${describeScene(p.prompt, p.characters)}`.toLowerCase().includes(query))
       : all;
 
     ui.empty.hidden = shown.length > 0;
@@ -192,7 +195,7 @@ function initSavedPrompts({ readForm, fillForm }) {
       const title = document.createElement('strong');
       title.textContent = p.name;
       const detail = document.createElement('span');
-      detail.textContent = `${shapeName(p.width, p.height)} · ${p.prompt}`;
+      detail.textContent = `${shapeName(p.width, p.height)} · ${describeScene(p.prompt, p.characters)}`;
       use.append(title, detail);
 
       const del = document.createElement('button');

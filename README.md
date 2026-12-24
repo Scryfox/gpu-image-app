@@ -133,11 +133,11 @@ of yours to get a **Delete this style** button. The chosen style is remembered, 
 saved prompts, shown under each image, and put back by **Reuse**. Your own styles live in
 this browser only.
 
-**Profile and three-quarter views.** Models tend to turn characters towards the viewer, so a
-plain "in profile" often gives a three-quarter view, and a plain "three-quarter view" a front
-view. When your prompt asks for one of them, the app adds stronger wording in front of it and
-says so under the description: weighted tags for the furry and 3D animation models, a sentence
-for the general ones. Video prompts are sent as typed.
+**Camera angles.** Models tend to turn characters towards the viewer, at eye level, so a plain
+"in profile" often gives a three-quarter view, and the general models mostly ignore "bird's-eye
+view". When your prompt asks for one of the angles below and the model needs help with it, the app
+adds stronger wording in front and says so under the description: weighted tags for the furry
+and 3D animation models, a sentence for the general ones. Video prompts are sent as typed.
 
 - *Profile:* write "in profile", "side view", "from side", "seen from the side"… In testing this
   gave side views on all the furry models, TUNIX 3D Pony, Qwen-Image, Z-Image and FLUX.2 klein,
@@ -147,6 +147,16 @@ for the general ones. Video prompts are sent as typed.
 - *Three-quarter view:* write "three-quarter view", "three-quarters view", "3/4 view", "3/4
   angle"… This works on all the image models. "Three-quarter shot" and "three-quarter length"
   are left alone, as they usually mean the framing, and so is a three-quarter view from behind.
+- *From below:* write "from below", "low angle", "worm's-eye view"… The furry and 3D animation
+  models follow these as typed, very steeply; the general models get the extra wording. On the
+  furry models prefer "from below, low angle": "worm's-eye view" sometimes adds an actual worm.
+- *From above:* write "from above", "high angle", "bird's-eye view", "overhead shot"… The furry
+  and general models get extra wording.
+- *Tilted:* write "dutch angle". The furry models follow it as typed. The general models get the
+  extra wording; they tilt landscapes strongly, but pictures of characters only a little.
+- *Fisheye:* write "fisheye lens". The furry and general models follow it as typed.
+- *Combining:* one of each kind works together, e.g. "low angle, dutch angle, in profile". On the
+  furry models, a profile or three-quarter view makes the low angle less steep.
 - *Direction:* the general models turn characters to the left of the picture unless you write
   "facing right"; the furry and 3D animation models choose for themselves.
 
@@ -160,7 +170,8 @@ in tests the fox wore the wolf's scarf and jacket in nearly every image. In Furr
 
 On Modal, the furry models then draw each side of the picture from its own description. Very
 different poses work well (kneeling and standing, playing guitar and dancing, lying down and
-bending over). Things to know:
+bending over), also from below, from above or tilted: put the camera angle in the main box. Things
+to know:
 
 - When a leg or arm reaches far across the middle, as in a carry or a kick, it can still get the
   other character's colors, or the wrong one does the kicking. Make a few images, try Square for
@@ -335,7 +346,7 @@ and set a spending limit at the provider to be safe.
 | `saved-prompts.js` | Saved prompts: storage, the list, and backup export/import |
 | `styles.js` | The Style menu: built-in styles, your own styles, and the text they add |
 | `loras.js` | The LoRAs box: looking up Civitai links, your LoRA list, on/off and strength |
-| `camera-angle.js` | Notices when a prompt asks for a profile or three-quarter view, and the wording added for each kind of model |
+| `camera-angle.js` | Notices when a prompt asks for a camera angle (profile, from above, tilted…), and the wording added for each kind of model |
 | `two-characters.js` | The Two characters option: its boxes, and the prompts made from them for each kind of model |
 | `swipe.js` | The sideways swipe gesture used to page through images |
 | `sw.js` | Service worker: offline start and home-screen install (caches only the app's own files) |

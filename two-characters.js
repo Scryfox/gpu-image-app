@@ -100,8 +100,9 @@ const joinTags = parts => parts.filter(Boolean).join(', ');
  * The prompt for a picture of two, for the model with these modelOptions():
  *   { prompt, characters }: `characters` is [left prompt, right prompt] for models that draw
  *   each half from its own prompt, and undefined for the others.
- * `qualityTags` and `styleText` may be ''. A profile or three-quarter view can be asked for in
- * the scene (both characters) or in one character's description (see camera-angle.js).
+ * `qualityTags` and `styleText` may be ''. A camera angle can be asked for in the
+ * scene (both characters) or, such as "in profile", in one character's description (see
+ * camera-angle.js).
  */
 function twoCharacterPrompt({ scene, characters, qualityTags, styleText, options }) {
   const { left, right } = characters;
@@ -109,8 +110,10 @@ function twoCharacterPrompt({ scene, characters, qualityTags, styleText, options
   if (options.splitsPicture) {
     // Each half gets a full prompt of its own, scene and style included: with only the
     // character's description, test images were cropped closer and lost some of the scene.
+    // DUO_TAG is in all three: without it in the halves, one character often filled the picture
+    // seen from below (both were there in 4 of 9 images from Nova Animal XL, with it in 9 of 9).
     const half = text => joinTags([
-      qualityTags, angleWording(`${scene}, ${text}`, options), text, scene, styleText,
+      qualityTags, DUO_TAG, angleWording(`${scene}, ${text}`, options), text, scene, styleText,
     ]);
     return { prompt: joinTags([qualityTags, DUO_TAG, scene, styleText]), characters: [half(left), half(right)] };
   }

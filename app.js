@@ -528,7 +528,7 @@ function planJobs(provider, prompt, style = null, characters = null) {
  * The prompt a model gets: the user's words plus what the app adds.
  * Quality tags (SDXL checkpoints) or the furry lead-in (general models in Furry mode) go first:
  * that's where models weigh them most. The chosen style's text goes at the end. If the user
- * asks for a profile or three-quarter view, wording for that is added too (see camera-angle.js):
+ * asks for a camera angle, wording for that is added where it helps (see camera-angle.js):
  * tags for the checkpoints, or an opening sentence for the general models.
  */
 function fullPrompt(prompt, style, options, addTags) {
@@ -1430,31 +1430,32 @@ function updateProviderLine() {
 }
 
 /**
- * When the prompt asks for a profile or three-quarter view: says that wording for it is added
+ * When the prompt asks for a camera angle the app helps with: says that wording for it is added
  * (camera-angle.js), or, for a profile from models that never draw one, what to use instead.
  */
 function showAngleHint() {
   const inUse = optionsInUse();
-  // With two characters, an angle in one's own description counts where each has their own half.
+  // With two characters, an angle in one's own description counts where each has their own side.
   const { left = '', right = '' } = charactersInUse() ?? {};
   const texts = [el.prompt.value, ...(inUse.some(model => model.splitsPicture) ? [left, right] : [])];
-  const asking = texts.find(text => inUse.some(model => angleWording(text, model)));
-  el.angleHint.hidden = asking === undefined;
+  const angles = [...new Set(texts.flatMap(text => inUse.flatMap(model => cameraAnglesFor(text, model))))];
+  el.angleHint.hidden = angles.length === 0;
   if (el.angleHint.hidden) return;
-  const angle = cameraAngleIn(asking);
-  const unable = angle.id === 'profile'
+
+  const [first, ...others] = angles.map(angle => angle.name);
+  const names = [first, ...others.map(name => name.toLowerCase())].join(' and ');
+  const added = `${names}: extra wording is added so the model follows it.`;
+  const unable = angles.some(angle => angle.id === 'profile')
     ? inUse.filter(model => !model.drawsProfiles).map(model => model.name)
     : [];
-  const added = `${angle.name}: extra wording is added so the model follows it.`;
   if (!unable.length) {
     el.angleHint.textContent = added;
-    return;
+  } else if (isModalCompareAll(settings)) {
+    el.angleHint.textContent = `${added} ${unable.join(' and ')} will probably ignore the profile.`;
+  } else {
+    el.angleHint.textContent = `${unable[0]} hardly ever draws a true profile, whatever the wording. `
+      + 'For a 3D look in profile, use TUNIX 3D Pony, or a general model with the "3D animation" style.';
   }
-  const names = unable.join(' and ');
-  el.angleHint.textContent = isModalCompareAll(settings)
-    ? `${added} ${names} will probably ignore it.`
-    : `${names} hardly ever draws a true profile, whatever the wording. For a 3D look in profile, `
-      + 'use TUNIX 3D Pony, or a general model with the "3D animation" style.';
 }
 
 /** The prompt box's label and example: with two characters, it holds the scene they share. */

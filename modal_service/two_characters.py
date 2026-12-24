@@ -58,11 +58,15 @@ def grid_of(tokens: int, width: int, height: int) -> tuple[int, int]:
     raise ValueError(f"No grid of {tokens} spots in a {width}x{height} picture.")
 
 
-def right_side_share(rows: int, columns: int, fade_width: float = FADE_WIDTH) -> torch.Tensor:
-    """For each spot, row by row: 0 on the left, 1 on the right, fading in the middle strip."""
-    centres = (torch.arange(columns) + 0.5) / columns
-    across = ((centres - 0.5) / fade_width + 0.5).clamp(0, 1)
-    return across.repeat(rows)
+def second_share(rows: int, columns: int, fade_width: float = FADE_WIDTH, stacked: bool = False) -> torch.Tensor:
+    """
+    For each spot, row by row: 0 where the first character starts out, 1 for the second, fading in
+    the strip between them. The first is on the left, or on top if `stacked`.
+    """
+    length = rows if stacked else columns
+    centres = (torch.arange(length) + 0.5) / length
+    share = ((centres - 0.5) / fade_width + 0.5).clamp(0, 1)
+    return share.repeat_interleave(columns) if stacked else share.repeat(rows)
 
 
 class OwnerMap:
@@ -75,19 +79,23 @@ class OwnerMap:
     right half from a body on the left looks mostly left, and goes to the left character.
     """
 
-    def __init__(self, width: int, height: int, fade_width: float, follow: float):
+    def __init__(self, width: int, height: int, fade_width: float, follow: float,
+                 stacked: bool = False, spread: float = 0.0):
         self.width = width
         self.height = height
         self.fade_width = fade_width
         self.follow = follow
-        self._halves: dict[int, torch.Tensor] = {}  # right_side_share() per grid size
+        self.stacked = stacked
+        self.spread = spread
+        self.step = -1  # counts the runs of the image model, from 0
+        self._halves: dict[int, torch.Tensor] = {}  # second_share() per grid size
         self._votes: list[torch.Tensor] = []        # this step's answers, one per layer
         self._owners: torch.Tensor | None = None    # [1, 1, rows, columns], once there are votes
 
     def halves(self, tokens: int, like: torch.Tensor) -> torch.Tensor:
         if tokens not in self._halves:
             grid = grid_of(tokens, self.width, self.height)
-            self._halves[tokens] = right_side_share(*grid, self.fade_width).to(like.device, torch.float32)
+            self._halves[tokens] = second_share(*grid, self.fade_width, self.stacked).to(like.device, torch.float32)
         return self._halves[tokens]
 
     def share(self, tokens: int, like: torch.Tensor) -> torch.Tensor:
@@ -106,12 +114,17 @@ class OwnerMap:
             layer(picture).view(1, tokens, attn.heads, -1).transpose(1, 2).float()
             for layer in (attn.to_q, attn.to_k)
         )
-        halves = self.halves(tokens, picture)[None, None, :, None].expand(1, attn.heads, tokens, 1)
-        looks_right = F.scaled_dot_product_attention(query, key, halves)  # [1, heads, tokens, 1]
+        # With `spread`, partly by the border as it is now instead of by the halves: a body that lies
+        # across both halves can then still end up with one owner.
+        belongs = self.halves(tokens, picture) * (1 - self.spread)
+        belongs = belongs + self.share(tokens, query).flatten() * self.spread
+        belongs = belongs[None, None, :, None].expand(1, attn.heads, tokens, 1)
+        looks_right = F.scaled_dot_product_attention(query, key, belongs)  # [1, heads, tokens, 1]
         self._votes.append(looks_right.mean(dim=1).flatten())
 
     def next_step(self):
         """Counts the votes of the step just made. Called before each run of the image model."""
+        self.step += 1
         if not self._votes:
             return
         looks_right = torch.stack(self._votes).mean(dim=0)
@@ -127,11 +140,12 @@ class OwnerMap:
 class CharacterAttention:
     """Cross-attention that gives each spot of the picture its own character's prompt."""
 
-    def __init__(self, left_embeds, right_embeds, owners: OwnerMap, shared_weight: float):
+    def __init__(self, left_embeds, right_embeds, owners: OwnerMap, shared_weight: float, contrast: float = 0.0):
         self.left_embeds = left_embeds
         self.right_embeds = right_embeds
         self.owners = owners
         self.shared_weight = shared_weight
+        self.contrast = contrast
         self.attend = AttnProcessor2_0()  # ordinary cross-attention
 
     def __call__(self, attn, hidden_states, encoder_hidden_states=None, attention_mask=None, temb=None, **kwargs):
@@ -142,38 +156,72 @@ class CharacterAttention:
         left = self.attend(attn, picture, self.left_embeds.to(picture))
         right = self.attend(attn, picture, self.right_embeds.to(picture))
         right_share = self.owners.share(picture.shape[1], left)
+        # Shares below 0 and above 1 also push each spot away from the other character's prompt.
+        right_share = 0.5 + (right_share - 0.5) * (1 + 2 * self.contrast)
         characters = left * (1 - right_share) + right * right_share
         positive = shared[-1:] * self.shared_weight + characters * (1 - self.shared_weight)
         return torch.cat([shared[:-1], positive])
 
 
-class VotingSelfAttention:
-    """Ordinary self-attention that also tells an OwnerMap which spots belong together."""
+class PairSelfAttention:
+    """
+    Self-attention that can tell an OwnerMap which spots belong together (`votes`), and that keeps
+    the two characters from copying each other's looks: for the first `apart_steps` steps, spots
+    of different owners see less of each other (`apart`: how much less).
+    """
 
-    def __init__(self, owners: OwnerMap):
+    def __init__(self, owners: OwnerMap, votes: bool, apart: float, apart_steps: int):
         self.owners = owners
+        self.votes = votes
+        self.apart = apart
+        self.apart_steps = apart_steps
         self.attend = AttnProcessor2_0()
 
     def __call__(self, attn, hidden_states, encoder_hidden_states=None, attention_mask=None, temb=None, **kwargs):
-        self.owners.vote(attn, hidden_states[-1:])
-        return self.attend(attn, hidden_states, encoder_hidden_states, attention_mask, temb)
+        if self.votes:
+            self.owners.vote(attn, hidden_states[-1:])
+        plain = self.attend(attn, hidden_states, encoder_hidden_states, attention_mask, temb)
+        if not self.apart or self.owners.step >= self.apart_steps:
+            return plain
+        return torch.cat([plain[:-1], self._attend_apart(attn, hidden_states[-1:])])
+
+    def _attend_apart(self, attn, picture: torch.Tensor) -> torch.Tensor:
+        tokens = picture.shape[1]
+        query, key, value = (
+            layer(picture).view(1, tokens, attn.heads, -1).transpose(1, 2)
+            for layer in (attn.to_q, attn.to_k, attn.to_v)
+        )
+        share = self.owners.share(tokens, picture).flatten()
+        penalty = -self.apart * (share[:, None] - share[None, :]).abs()  # [tokens, tokens]
+        seen = F.scaled_dot_product_attention(query, key, value, attn_mask=penalty.to(query.dtype))
+        return attn.to_out[1](attn.to_out[0](seen.transpose(1, 2).flatten(2)))
 
 
 @contextmanager
 def two_characters(pipe, left_embeds, right_embeds, width: int, height: int,
-                   shared_weight: float = SHARED_WEIGHT, fade_width: float = FADE_WIDTH, follow: float = FOLLOW):
-    """While this is active, `pipe` draws two separate characters. Always switched off after."""
-    owners = OwnerMap(width, height, fade_width, follow)
-    for_characters = CharacterAttention(left_embeds, right_embeds, owners, shared_weight)
-    voting = VotingSelfAttention(owners)
+                   shared_weight: float = SHARED_WEIGHT, fade_width: float = FADE_WIDTH, follow: float = FOLLOW,
+                   stacked: bool = False, spread: float = 0.0, contrast: float = 0.0,
+                   apart: float = 0.0, apart_steps: int = 12):
+    """
+    While this is active, `pipe` draws two separate characters. Always switched off after.
+
+    Being compared, off by default:
+      stacked       the first character starts in the top half and the second below, for poses
+                    with one above the other (otherwise left and right)
+      spread        0 to 1: how much the border follows itself from step to step rather than the halves
+      contrast      pushes each character away from the other's prompt, e.g. 0.3
+      apart         how much less the two see of each other in self-attention, e.g. 4, for the
+                    first `apart_steps` steps
+    """
+    owners = OwnerMap(width, height, fade_width, follow, bool(stacked), spread)
+    for_characters = CharacterAttention(left_embeds, right_embeds, owners, shared_weight, contrast)
 
     def processor_for(name: str, processor):
         # "attn2" layers look at the prompt; "attn1" layers are the picture looking at itself.
         if name.endswith("attn2.processor"):
             return for_characters
-        if follow and name.startswith(BODY_LAYERS):
-            return voting
-        return processor
+        votes = bool(follow) and name.startswith(BODY_LAYERS)
+        return PairSelfAttention(owners, votes, apart, apart_steps) if votes or apart else processor
 
     original = dict(pipe.unet.attn_processors)
     pipe.unet.set_attn_processor({name: processor_for(name, each) for name, each in original.items()})
